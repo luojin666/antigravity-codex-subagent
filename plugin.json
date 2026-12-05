@@ -1,0 +1,15 @@
+{
+  "name": "codex-subagent",
+  "displayName": "Codex Executor (Sol / Terra)",
+  "version": "2.2.0",
+  "description": "Codex-first workflow: Antigravity handles intent understanding, planning, anti-hedging task breakdown, and verification while delegating coding, search, image generation, and browser automation to local Codex CLI via quiet wrapper with hot/warm/cold session lifecycle and hard-capped auto-GC.",
+  "logo": "assets/logo.svg",
+  "author": "luojin666",
+  "homepage": "https://github.com/luojin666/antigravity-codex-subagent",
+  "repository": "https://github.com/luojin666/antigravity-codex-subagent",
+  "suggestedPrompts": [
+    "理解我的需求后拆成明确任务交给 Codex 实现，完成后你帮我检查并收尾",
+    "让 Codex 生成对应配图并保存到指定目录",
+    "并发拉起多个 Codex 调研或审查这个模块并汇总结果"
+  ]
+}
