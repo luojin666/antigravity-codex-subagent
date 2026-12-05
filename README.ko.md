@@ -4,7 +4,7 @@
 
 <h1 align="center">Antigravity Codex Subagent</h1>
 
-<p align="center"><strong>OpenAI Codex CLI를 Antigravity의 서브에이전트로 사용하세요.</strong> Antigravity가 작업을 설계하고, Codex가 로그 출력을 줄여 실행하며, Git diff로 변경 사항을 확인합니다.</p>
+<p align="center"><strong>Antigravity에서 로컬 OpenAI Codex CLI를 실행합니다.</strong> Antigravity가 작업을 정의하고 결과를 검증합니다.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Antigravity-Plugin-7357D8?style=flat-square" alt="Antigravity 플러그인">
@@ -19,14 +19,14 @@
 </p>
 
 <p align="center">
-  <a href="#빠른-설치">빠른 설치</a> · <a href="#아키텍처와-워크플로">워크플로</a> · <a href="#모델-라우팅과-astra-승인">모델 라우팅</a>
+  <a href="#빠른-설치">빠른 설치</a> · <a href="#아키텍처와-워크플로">워크플로</a> · <a href="#모델-라우팅과-astra-승인">모델 라우팅</a> · <a href="#모델-등급과-자동-정리-설정">모델 등급 설정</a>
 </p>
 
-## Antigravity / Gemini 사용 한도 절약
+## 역할 분담과 병렬 실행
 
-코드 작성, 저장소 검색, 테스트, 독립 리뷰는 로컬 Codex CLI에 맡깁니다. Antigravity의 사용 한도는 요청의 의도를 파악하고, 설계를 결정하고, 결과를 검증하는 데 쓸 수 있습니다.
+Antigravity는 사용자의 의도를 파악하고 요청을 명확한 작업 단위로 나눈 뒤, 실행 결과와 Git diff를 완료 기준에 맞춰 검증합니다. 코드 작성, 자료 조사, 이미지 생성, 브라우저 자동화는 하나 이상의 로컬 OpenAI Codex CLI 프로세스에 맡깁니다. 독립적인 작업은 병렬로 실행할 수 있으며, 래퍼는 실행 로그를 임시 파일에 저장하고 관리 대상 세션을 자동으로 정리합니다.
 
-**Anti-Hedging**은 작업을 넘기기 전에 모호한 요구사항을 구체화하는 방식입니다. Antigravity가 작업 디렉터리, 변경 범위, 완료 기준을 정하면 Codex가 실행합니다. 마지막으로 Antigravity가 실행 결과와 Git 변경 요약을 명세와 대조합니다.
+Antigravity는 포괄적인 요청을 작업 디렉터리, 변경 범위, 완료 기준이 명확한 실행 명세로 구체화합니다. Codex가 바로 작업에 착수할 수 있어 범위나 예상 결과를 반복해서 확인하거나 불필요한 단서를 덧붙이는 일이 줄어듭니다.
 
 ## 아키텍처와 워크플로
 
@@ -54,9 +54,9 @@ flowchart LR
 
 | 기능 | `codex exec` 직접 실행 | Quiet Wrapper |
 | --- | --- | --- |
-| 상위 에이전트 컨텍스트 | 실행 로그와 최종 응답을 그대로 출력 | 로그는 임시 파일에 쓰고 실행 요약과 최종 응답을 반환합니다. 프로젝트 측정에서 **컨텍스트 노이즈가 95% 이상 줄었습니다**. |
+| 실행 출력 | 실행 로그와 최종 응답을 그대로 출력 | 로그를 임시 파일에 저장하고 간단한 실행 요약과 최종 응답을 반환합니다. |
 | Git 검증 | 작업 트리의 변경 사항을 별도로 확인 | 쓰기 작업에는 스테이징된 변경과 스테이징되지 않은 변경의 `git diff --stat` 출력 및 새 미추적 파일 목록이 포함됩니다. |
-| 병렬 실행 | 실행을 개별로 시작하고 결과를 직접 취합 | 독립 작업을 병렬로 실행할 수 있습니다. 프로젝트 측정에서 **4개 작업을 동시에 실행했을 때 3.3배 빨랐습니다**. |
+| 병렬 실행 | 각 실행을 개별적으로 시작하고 결과를 직접 취합 | Antigravity가 독립 작업을 병렬로 실행하고 각 작업의 요약을 수집할 수 있습니다. |
 
 실행에 실패하면 원본 로그를 보존하고 원인 파악에 필요한 마지막 40줄을 반환합니다.
 
@@ -76,6 +76,24 @@ flowchart LR
 | 승인 필요 | `astra-*` | `gpt-6.2-astra` · `max` / `ultra` | `astra-max`와 `astra-ultra` 모두 `--confirm-astra` 필요 |
 
 현재 턴에서 사용자의 명시적 승인을 받은 뒤 `--confirm-astra`를 전달합니다. 래퍼는 Codex를 시작하기 전에 이 플래그를 확인하며, 빠져 있으면 종료 코드 `2`를 반환합니다.
+
+## 모델 등급과 자동 정리 설정
+
+[`skills/codex-orchestration/scripts/run_codex.py`](./skills/codex-orchestration/scripts/run_codex.py)의 `TIERS` 딕셔너리를 수정하세요. 키는 `--tier`에 전달하는 값이고, 각 튜플은 모델 ID와 추론 강도를 지정합니다. 두 값은 각각 사용 중인 Codex CLI가 지원하는 값으로 바꿀 수 있습니다. 모델 ID의 예로는 `o3`, `gpt-5.4-codex`, `gpt-6.2-sol`이 있습니다.
+
+```python
+TIERS = {
+    "sol-max": ("gpt-6.2-sol", "max"),
+    "sol-high": ("gpt-6.2-sol", "high"),
+    "terra-max": ("gpt-6.1-terra", "max"),
+    "astra-max": ("gpt-6.2-astra", "max"),
+    "astra-ultra": ("gpt-6.2-astra", "ultra"),
+}
+```
+
+[`rules/AGENTS.md`](./rules/AGENTS.md)의 라우팅 표도 수정해 Antigravity가 각 등급을 선택하는 조건을 지정하세요. 명령 예시는 [`skills/codex-orchestration/SKILL.md`](./skills/codex-orchestration/SKILL.md)에서 확인할 수 있습니다.
+
+자동 정리 설정을 조정하려면 [`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py)의 `DEFAULT_MAX_KEPT = 5`(관리 세션 수 상한)와 `DEFAULT_MAX_AGE_DAYS = 14`(사용하지 않은 세션의 최대 보관 일수)를 수정하세요.
 
 ## 핫·웜·콜드 세션 관리와 자동 정리
 
@@ -134,9 +152,9 @@ antigravity-codex-subagent/
 
 Antigravity는 실행 요약, 최종 응답, Git 변경 내역을 받습니다. 전체 실행 로그는 임시 파일에 저장되며, 성공하면 기본적으로 삭제됩니다. 성공한 작업의 로그도 남기려면 `--keep-log`를 지정하세요.
 
-### Anti-Hedging은 무슨 뜻인가요?
+### Codex가 바로 실행할 수 있는 작업 요청은 어떻게 작성하나요?
 
-Codex에 작업을 맡기기 전에 작업 디렉터리, 변경 범위, 완료 기준을 정하는 방식입니다. 실행을 마치면 산출물, 검증 결과, 진행을 막은 문제가 있을 경우 그 이유를 보고합니다. [오케스트레이션 가이드](./skills/codex-orchestration/SKILL.md)
+Codex에 작업을 맡기기 전에 작업 디렉터리, 변경 범위, 완료 기준을 명시하세요. 실행을 마치면 Codex는 산출물과 검증 결과를 보고하고, 진행을 막은 문제가 있었다면 그 내용도 함께 전달합니다. [오케스트레이션 가이드](./skills/codex-orchestration/SKILL.md)
 
 ### Codex Desktop에서 직접 시작한 세션도 자동으로 삭제되나요?
 

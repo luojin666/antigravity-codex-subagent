@@ -4,7 +4,7 @@
 
 <h1 align="center">Antigravity Codex Subagent</h1>
 
-<p align="center">Antigravity 把需求编译成规格，Codex 静音执行，最后用 Git Diff 验收。</p>
+<p align="center"><strong>在 Antigravity 中调度本地 OpenAI Codex CLI。</strong> Antigravity 定义任务并验证结果。</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Antigravity-Plugin-7357D8?style=flat-square" alt="Antigravity Plugin">
@@ -19,14 +19,14 @@
 </p>
 
 <p align="center">
-  <a href="#快速安装">快速安装</a> · <a href="#架构与工作流">架构与工作流</a> · <a href="#模型路由与-astra-门禁">模型路由</a>
+  <a href="#快速安装">快速安装</a> · <a href="#架构与工作流">架构与工作流</a> · <a href="#模型路由与-astra-审批">模型路由</a> · <a href="#自定义模型档位与自动回收">自定义模型档位</a>
 </p>
 
-## 痛点与核心价值
+## 职责分工与并行执行
 
-主 Agent 的额度珍贵，优先用来理解业务意图、做工程决策和验收。额度更充裕的 Codex 承担编码、检索、测试和独立复核。
+Antigravity 理解用户意图，将需求拆解为明确的工程任务，并依据验收标准核对执行结果和 Git 差异。它将编码、资料调研、图像生成和浏览器自动化交给一个或多个本地 OpenAI Codex CLI 实例。独立任务可以通过静音封装脚本并行执行，脚本负责收集日志和自动清理托管会话。
 
-要破除 GPT 的「叠甲大师」习气，Antigravity 先消化模糊需求，把目标目录、改动边界和验收标准编译成确定性规格。Codex 按规格静音执行，Antigravity 用最终结论和真实的 `git diff --stat` 铁证对照验收。
+Antigravity 将开放式需求整理成可直接执行的规格，明确工作目录、改动范围和验收标准。Codex 可以按规格直接执行，减少围绕范围或预期结果的反复确认和不必要的保留措辞。
 
 ## 架构与工作流
 
@@ -34,7 +34,7 @@
 
 ```mermaid
 flowchart LR
-    Request["用户需求"] --> Plan["Antigravity<br/>理解意图 · 编译规格"]
+    Request["用户需求"] --> Plan["Antigravity<br/>理解意图 · 明确规格"]
     Plan --> Dispatch["run_codex.py<br/>模型路由 · 静音调度"]
     Dispatch --> Execute["Codex CLI<br/>执行 · 并行复核"]
     Execute --> Evidence["最终结论 · Git Diff"]
@@ -52,11 +52,11 @@ flowchart LR
 
 ## 核心特性对比
 
-| 能力 | 裸跑 `codex exec` | 本插件静音封装 |
+| 能力 | 直接运行 `codex exec` | 静音封装脚本 |
 | --- | --- | --- |
-| 主 Agent 上下文 | 输出过程日志和最终回复 | 过程日志写入临时文件，主 Agent 收到执行摘要与最终结论，上下文噪声减少 **95%+** |
+| 执行输出 | 输出过程日志和最终回复 | 将过程日志写入临时文件，返回简明的执行摘要和最终回复 |
 | Git 验收 | 手动补查工作区改动 | 写任务自动附 `git diff --stat`，覆盖已暂存与未暂存改动，并列出新增文件 |
-| 并行调度 | 手动启动多路执行并汇总 | 支持独立任务并行派发，**4 并发实测提速 3.3x** |
+| 并行调度 | 分别启动各次执行并手动汇总 | Antigravity 可以并行派发独立任务，并收集各实例的执行摘要 |
 
 执行失败时保留原始日志，并回传末尾 40 行，便于定位失败原因。
 
@@ -66,7 +66,7 @@ flowchart LR
 - **并行执行**适合从不同角度独立复核。只读任务用 `--sandbox read-only`，同仓库并行修改时用 `--worktree` 隔离。
 - **分阶段执行**适合复杂改动。先实现，再并行跑测试和独立复核，发现问题就续接原开发会话返修。
 
-## 模型路由与 Astra 门禁
+## 模型路由与 Astra 审批
 
 | 档位 | `--tier` | 模型与推理强度 | 适合的任务 |
 | --- | --- | --- | --- |
@@ -77,11 +77,29 @@ flowchart LR
 
 用户当轮明确批准后才传 `--confirm-astra`。脚本在启动 Codex 前校验该参数，遇到未确认的 Astra 请求会以退出码 `2` 终止。
 
+## 自定义模型档位与自动回收
+
+修改 [`skills/codex-orchestration/scripts/run_codex.py`](./skills/codex-orchestration/scripts/run_codex.py) 中的 `TIERS` 字典。键名对应 `--tier` 的取值，每个元组依次指定模型 ID 和推理强度。可以按需替换任意一项，使用当前 Codex CLI 支持的设置，例如模型 ID `o3`、`gpt-5.4-codex` 或 `gpt-6.2-sol`。
+
+```python
+TIERS = {
+    "sol-max": ("gpt-6.2-sol", "max"),
+    "sol-high": ("gpt-6.2-sol", "high"),
+    "terra-max": ("gpt-6.1-terra", "max"),
+    "astra-max": ("gpt-6.2-astra", "max"),
+    "astra-ultra": ("gpt-6.2-astra", "ultra"),
+}
+```
+
+同步更新 [`rules/AGENTS.md`](./rules/AGENTS.md) 中的路由表，指定 Antigravity 在哪些情况下选择各档位。命令示例见 [`skills/codex-orchestration/SKILL.md`](./skills/codex-orchestration/SKILL.md)。
+
+如需调整自动回收，可修改 [`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py) 中的 `DEFAULT_MAX_KEPT = 5`（托管会话数量上限）和 `DEFAULT_MAX_AGE_DAYS = 14`（允许闲置的最长天数）。
+
 ## 热 / 温 / 冷三层会话
 
 | 层级 | 何时使用 | 会话如何流转 |
 | --- | --- | --- |
-| **热** | 正在开发或返修 | 一个需求保留一个开发会话。初次执行用 `--keep-session`，返修用 `--resume <UUID> --keep-session`，延续原上下文并充分复用 Prompt Cache。 |
+| **热** | 正在开发或返修 | 一个需求保留一个开发会话。初次执行用 `--keep-session`，返修用 `--resume <UUID> --keep-session`，复用原有上下文和提示词缓存。 |
 | **温** | 重要功能已验收，近期可能迭代 | 用 `cleanup_codex_run.py --archive-session <UUID>` 归档，随后用 `--resume <UUID>` 时自动解档。 |
 | **冷** | 跨周、跨月升级 | 把交接要点写进项目文档，下次开新会话读取交接和当前代码。 |
 
@@ -132,7 +150,7 @@ antigravity-codex-subagent/
 
 ### 为什么要用静音封装？
 
-Antigravity 只需处理执行摘要、最终结论和 Git 改动证据。完整过程日志写入临时文件，成功后默认清理，需要保留时可加 `--keep-log`。
+Antigravity 收到执行摘要、最终回复和 Git 改动信息。完整过程日志写入临时文件，成功后默认清理，需要保留时可加 `--keep-log`。
 
 ### 怎样减少 Codex 的反复确认和保留措辞？
 

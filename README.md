@@ -4,7 +4,7 @@
 
 <h1 align="center">Antigravity Codex Subagent</h1>
 
-<p align="center"><strong>Use OpenAI Codex CLI as an Antigravity Subagent.</strong> Antigravity plans the work, Codex runs it quietly, and Git diffs show what changed.</p>
+<p align="center"><strong>Run local OpenAI Codex CLI workers from Antigravity.</strong> Antigravity defines the work and verifies the results.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Antigravity-Plugin-7357D8?style=flat-square" alt="Antigravity Plugin">
@@ -19,14 +19,14 @@
 </p>
 
 <p align="center">
-  <a href="#quick-install">Quick Install</a> · <a href="#architecture-and-workflow">Architecture</a> · <a href="#model-routing-and-astra-approval">Model Routing</a>
+  <a href="#quick-install">Quick Install</a> · <a href="#architecture-and-workflow">Architecture</a> · <a href="#model-routing-and-astra-approval">Model Routing</a> · <a href="#customize-model-tiers--gc-settings">Customize Model Tiers</a>
 </p>
 
-## Save Antigravity / Gemini quota
+## Role Separation and Parallel Execution
 
-Delegate coding, repository searches, tests, and independent reviews to your local Codex CLI. Keep Antigravity's quota for understanding the request, making engineering decisions, and checking the result.
+Antigravity interprets user intent, breaks the work into clear engineering tasks, and checks the results and Git diffs against the acceptance criteria. It dispatches coding, research, image generation, and browser automation to one or more local OpenAI Codex CLI workers. Independent tasks can run in parallel through a quiet wrapper that captures logs and automatically cleans up managed sessions.
 
-**Anti-Hedging** starts with a concrete brief. Antigravity turns a broad request into a task with a working directory, explicit scope, and acceptance criteria. Codex executes it, then Antigravity checks the final result and Git change summary against the brief.
+Antigravity turns open-ended requests into actionable specs with a working directory, explicit scope, and acceptance criteria. Codex can proceed directly, with fewer clarifying exchanges and less need to hedge about scope or expected results.
 
 ## Architecture and Workflow
 
@@ -54,9 +54,9 @@ flowchart LR
 
 | Capability | Direct `codex exec` | Quiet Wrapper |
 | --- | --- | --- |
-| Parent agent context | Streams execution logs and the final reply | Writes logs to a temporary file and returns a run summary and the final reply. The project reported **95%+ less context noise**. |
+| Execution output | Streams execution logs and the final reply | Writes logs to a temporary file and returns a concise run summary and the final reply. |
 | Git verification | Check workspace changes separately | Write runs include staged and unstaged `git diff --stat` output and list new untracked files. |
-| Parallel execution | Start each run and collect the results yourself | Dispatch independent tasks in parallel. The project reported a **3.3× speedup with four concurrent runs**. |
+| Parallel execution | Start each run and collect the results yourself | Antigravity can dispatch independent runs concurrently and collect a summary from each worker. |
 
 If a run fails, the wrapper keeps the full log and returns its last 40 lines for troubleshooting.
 
@@ -76,6 +76,24 @@ If a run fails, the wrapper keeps the full log and returns its last 40 lines for
 | Approval required | `astra-*` | `gpt-6.2-astra` · `max` / `ultra` | `astra-max` and `astra-ultra` require `--confirm-astra` |
 
 Pass `--confirm-astra` after the user explicitly approves the request in the current turn. The wrapper checks the flag before starting Codex and exits with code `2` if it is missing.
+
+## Customize Model Tiers & GC Settings
+
+Edit `TIERS` in [`skills/codex-orchestration/scripts/run_codex.py`](./skills/codex-orchestration/scripts/run_codex.py). Each key is a `--tier` value, and each tuple sets the model ID and reasoning effort. Replace either value as needed with settings supported by your Codex CLI, using model IDs such as `o3`, `gpt-5.4-codex`, or `gpt-6.2-sol`.
+
+```python
+TIERS = {
+    "sol-max": ("gpt-6.2-sol", "max"),
+    "sol-high": ("gpt-6.2-sol", "high"),
+    "terra-max": ("gpt-6.1-terra", "max"),
+    "astra-max": ("gpt-6.2-astra", "max"),
+    "astra-ultra": ("gpt-6.2-astra", "ultra"),
+}
+```
+
+Update the routing table in [`rules/AGENTS.md`](./rules/AGENTS.md) to tell Antigravity when to choose each tier. See [`skills/codex-orchestration/SKILL.md`](./skills/codex-orchestration/SKILL.md) for command examples.
+
+To adjust automatic cleanup, edit `DEFAULT_MAX_KEPT = 5` (maximum managed sessions) and `DEFAULT_MAX_AGE_DAYS = 14` (maximum days of inactivity) in [`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py).
 
 ## Hot / Warm / Cold Sessions and Auto-GC
 
@@ -134,7 +152,7 @@ antigravity-codex-subagent/
 
 Antigravity receives the run summary, final reply, and Git change evidence. The wrapper stores the full execution log in a temporary file and removes it after a successful run by default. Pass `--keep-log` to retain it.
 
-### What does Anti-Hedging mean here?
+### How do I write a task Codex can execute directly?
 
 Give Codex the working directory, scope, and acceptance criteria up front so it can act on a clear brief and report the outputs, verification, and any real blockers. [Orchestration guide](./skills/codex-orchestration/SKILL.md)
 

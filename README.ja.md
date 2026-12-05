@@ -4,7 +4,7 @@
 
 <h1 align="center">Antigravity Codex Subagent</h1>
 
-<p align="center"><strong>OpenAI Codex CLI を Antigravity のサブエージェントに。</strong> Antigravity が作業を組み立て、Codex がログ出力を抑えて実行し、Git の差分で変更を確認します。</p>
+<p align="center"><strong>Antigravity からローカルの OpenAI Codex CLI を実行できます。</strong> Antigravity が作業内容を定め、結果を検証します。</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Antigravity-Plugin-7357D8?style=flat-square" alt="Antigravity プラグイン">
@@ -19,14 +19,14 @@
 </p>
 
 <p align="center">
-  <a href="#クイックインストール">クイックインストール</a> · <a href="#アーキテクチャとワークフロー">ワークフロー</a> · <a href="#モデルの振り分けと-astra-の承認">モデルの振り分け</a>
+  <a href="#クイックインストール">クイックインストール</a> · <a href="#アーキテクチャとワークフロー">ワークフロー</a> · <a href="#モデルの振り分けと-astra-の承認">モデルの振り分け</a> · <a href="#モデル階層と自動-gc-のカスタマイズ">モデル階層のカスタマイズ</a>
 </p>
 
-## Antigravity / Gemini の利用枠を節約
+## 役割分担と並列実行
 
-実装、リポジトリの検索、テスト、独立レビューをローカルの Codex CLI に任せます。Antigravity の利用枠は、依頼の意図をくみ取り、設計を判断し、成果を確認するために使えます。
+Antigravity はユーザーの意図を把握し、依頼を明確なタスクに分け、実行結果と Git の差分を完了条件に照らして確認します。コードの実装、調査、画像生成、ブラウザー操作の自動化は、ローカルの OpenAI Codex CLI に任せます。独立したタスクは複数の CLI プロセスで並列実行でき、ラッパーがログを一時ファイルに保存し、管理対象のセッションを自動で整理します。
 
-**Anti-Hedging（曖昧さを残さないタスク設計）**の要点は、依頼を渡す前に仕様を固めることです。Antigravity が作業ディレクトリ、変更範囲、完了条件を決め、Codex が実行します。最後に Antigravity が実行結果と Git の差分サマリーを仕様と照らし合わせます。
+Antigravity は大まかな依頼を、作業ディレクトリ、変更範囲、完了条件が明確な仕様に落とし込みます。Codex はそのまま作業に着手でき、範囲や期待する結果についての確認のやり取りや、余分な但し書きを減らせます。
 
 ## アーキテクチャとワークフロー
 
@@ -54,9 +54,9 @@ flowchart LR
 
 | 機能 | `codex exec` の直接実行 | Quiet Wrapper |
 | --- | --- | --- |
-| 親エージェントのコンテキスト | 実行中のログと最終応答が流れる | ログを一時ファイルに書き出し、実行サマリーと最終応答を返す。プロジェクトの計測では**コンテキストのノイズを 95% 以上削減**。 |
+| 実行時の出力 | 実行中のログと最終応答を出力する | ログを一時ファイルに保存し、簡潔な実行サマリーと最終応答を返す。 |
 | Git による確認 | 作業ツリーの変更を別途確認する | 書き込みを伴う実行では、ステージ済みと未ステージの `git diff --stat` と、新規の未追跡ファイルの一覧が付く。 |
-| 並列実行 | 個別に起動し、結果を手動で集める | 独立したタスクを並列で実行できる。プロジェクトの計測では **4 並列で 3.3 倍の高速化**。 |
+| 並列実行 | 個別に起動し、結果を手動で集める | Antigravity が独立したタスクを並列で実行し、それぞれの実行サマリーを集められる。 |
 
 失敗時はログ全体を保存し、原因を調べられるよう末尾 40 行を返します。
 
@@ -76,6 +76,24 @@ flowchart LR
 | 承認が必要 | `astra-*` | `gpt-6.2-astra` · `max` / `ultra` | `astra-max` と `astra-ultra` はどちらも `--confirm-astra` が必須 |
 
 そのターンでユーザーから明示的な承認を得てから `--confirm-astra` を指定します。ラッパーは Codex の起動前にフラグを確認し、未指定の場合は終了コード `2` を返します。
+
+## モデル階層と自動 GC のカスタマイズ
+
+[`skills/codex-orchestration/scripts/run_codex.py`](./skills/codex-orchestration/scripts/run_codex.py) の `TIERS` 辞書を編集します。キーは `--tier` に指定する値で、各タプルはモデル ID と推論の強度を指定します。利用中の Codex CLI が対応する範囲で、どちらの値も変更できます。モデル ID の例は `o3`、`gpt-5.4-codex`、`gpt-6.2-sol` です。
+
+```python
+TIERS = {
+    "sol-max": ("gpt-6.2-sol", "max"),
+    "sol-high": ("gpt-6.2-sol", "high"),
+    "terra-max": ("gpt-6.1-terra", "max"),
+    "astra-max": ("gpt-6.2-astra", "max"),
+    "astra-ultra": ("gpt-6.2-astra", "ultra"),
+}
+```
+
+[`rules/AGENTS.md`](./rules/AGENTS.md) の振り分け表も更新し、Antigravity が各階層を選ぶ条件を指定します。コマンド例は [`skills/codex-orchestration/SKILL.md`](./skills/codex-orchestration/SKILL.md) にあります。
+
+自動 GC を調整するには、[`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py) の `DEFAULT_MAX_KEPT = 5`（管理対象セッション数の上限）と `DEFAULT_MAX_AGE_DAYS = 14`（未使用のまま保持する最長日数）を変更します。
 
 ## ホット・ウォーム・コールドのセッション管理と自動 GC
 
@@ -134,9 +152,9 @@ antigravity-codex-subagent/
 
 Antigravity は、実行サマリー、最終応答、Git の変更情報を受け取ります。実行ログは一時ファイルに保存され、成功時は既定で削除されます。成功時もログを残すには `--keep-log` を指定します。
 
-### Anti-Hedging とは何ですか？
+### Codex がすぐに着手できる依頼はどう書きますか？
 
-Codex に作業を任せる前に、作業ディレクトリ、変更範囲、完了条件を明確にすることです。作業後は、成果物、検証結果、作業を続けられなかった箇所があればその理由を返します。[オーケストレーションガイド](./skills/codex-orchestration/SKILL.md)
+Codex に作業を渡す前に、作業ディレクトリ、変更範囲、完了条件を明示します。作業後は、成果物と検証結果に加え、作業を妨げた問題があればその内容を返します。[オーケストレーションガイド](./skills/codex-orchestration/SKILL.md)
 
 ### Codex Desktop で自分が開始したセッションも自動 GC の対象ですか？
 
