@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="./assets/banner.png" alt="Antigravity Codex Subagent 项目横幅" width="960">
+  <img src="./assets/banner.png" alt="Antigravity Codex Subagent project banner" width="960">
 </p>
 
 <h1 align="center">Antigravity Codex Subagent</h1>
 
-<p align="center">Antigravity 把需求编译成规格，Codex 静音执行，最后用 Git Diff 验收。</p>
+<p align="center"><strong>Use OpenAI Codex CLI as an Antigravity Subagent.</strong> Antigravity plans the work, Codex runs it quietly, and Git diffs show what changed.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Antigravity-Plugin-7357D8?style=flat-square" alt="Antigravity Plugin">
@@ -15,28 +15,32 @@
 </p>
 
 <p align="center">
-  <a href="#快速安装">快速安装</a> · <a href="#架构与工作流">架构与工作流</a> · <a href="#模型路由与-astra-门禁">模型路由</a>
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="./README.ja.md">日本語</a> · <a href="./README.ko.md">한국어</a>
 </p>
 
-## 痛点与核心价值
+<p align="center">
+  <a href="#quick-install">Quick Install</a> · <a href="#architecture-and-workflow">Architecture</a> · <a href="#model-routing-and-astra-approval">Model Routing</a>
+</p>
 
-主 Agent 的额度珍贵，优先用来理解业务意图、做工程决策和验收。额度更充裕的 Codex 承担编码、检索、测试和独立复核。
+## Save Antigravity / Gemini quota
 
-要破除 GPT 的「叠甲大师」习气，Antigravity 先消化模糊需求，把目标目录、改动边界和验收标准编译成确定性规格。Codex 按规格静音执行，Antigravity 用最终结论和真实的 `git diff --stat` 铁证对照验收。
+Delegate coding, repository searches, tests, and independent reviews to your local Codex CLI. Keep Antigravity's quota for understanding the request, making engineering decisions, and checking the result.
 
-## 架构与工作流
+**Anti-Hedging** starts with a concrete brief. Antigravity turns a broad request into a task with a working directory, explicit scope, and acceptance criteria. Codex executes it, then Antigravity checks the final result and Git change summary against the brief.
 
-![Antigravity 从需求拆解到 Codex 执行与 Git 验收的工作流](./assets/workflow.png)
+## Architecture and Workflow
+
+![Antigravity workflow from task planning through Codex execution and Git verification](./assets/workflow.png)
 
 ```mermaid
 flowchart LR
-    Request["用户需求"] --> Plan["Antigravity<br/>理解意图 · 编译规格"]
-    Plan --> Dispatch["run_codex.py<br/>模型路由 · 静音调度"]
-    Dispatch --> Execute["Codex CLI<br/>执行 · 并行复核"]
-    Execute --> Evidence["最终结论 · Git Diff"]
-    Evidence --> Verify["Antigravity<br/>对照规格验收"]
-    Verify -. 返修时续接会话 .-> Dispatch
-    Dispatch -.-> Sessions["会话台账<br/>保活 · 归档 · GC"]
+    Request["User request"] --> Plan["Antigravity<br/>Clarify intent · Define scope"]
+    Plan --> Dispatch["run_codex.py<br/>Route models · Dispatch quietly"]
+    Dispatch --> Execute["Codex CLI<br/>Execute · Review in parallel"]
+    Execute --> Evidence["Final result · Git diff"]
+    Evidence --> Verify["Antigravity<br/>Check against the brief"]
+    Verify -. Resume for follow-up fixes .-> Dispatch
+    Dispatch -.-> Sessions["Session registry<br/>Keep · Archive · Auto-GC"]
 
     classDef agent fill:#F0EBFF,stroke:#7954C5,color:#331E60
     classDef runner fill:#E6F0FF,stroke:#4275BD,color:#1A3E6E
@@ -46,60 +50,69 @@ flowchart LR
     class Evidence,Sessions result
 ```
 
-## 核心特性对比
+## Quiet Wrapper vs. Direct Codex CLI
 
-| 能力 | 裸跑 `codex exec` | 本插件静音封装 |
+| Capability | Direct `codex exec` | Quiet Wrapper |
 | --- | --- | --- |
-| 主 Agent 上下文 | 输出过程日志和最终回复 | 过程日志写入临时文件，主 Agent 收到执行摘要与最终结论，上下文噪声减少 **95%+** |
-| Git 验收 | 手动补查工作区改动 | 写任务自动附 `git diff --stat`，覆盖已暂存与未暂存改动，并列出新增文件 |
-| 并行调度 | 手动启动多路执行并汇总 | 支持独立任务并行派发，**4 并发实测提速 3.3x** |
+| Parent agent context | Streams execution logs and the final reply | Writes logs to a temporary file and returns a run summary and the final reply. The project reported **95%+ less context noise**. |
+| Git verification | Check workspace changes separately | Write runs include staged and unstaged `git diff --stat` output and list new untracked files. |
+| Parallel execution | Start each run and collect the results yourself | Dispatch independent tasks in parallel. The project reported a **3.3× speedup with four concurrent runs**. |
 
-执行失败时保留原始日志，并回传末尾 40 行，便于定位失败原因。
+If a run fails, the wrapper keeps the full log and returns its last 40 lines for troubleshooting.
 
-## 模型路由与 Astra 门禁
+## Multi-Agent Orchestration
 
-| 档位 | `--tier` | 模型与推理强度 | 适合的任务 |
+- **Single run** for a focused fix or lookup.
+- **Parallel runs** for independent reviews. Use `--sandbox read-only` for inspection and `--worktree` to isolate concurrent edits in the same repository.
+- **Staged runs** for complex changes. Implement first, then run tests and an independent review in parallel. Resume the original development session for fixes.
+
+## Model Routing and Astra Approval
+
+| Level | `--tier` | Model and reasoning effort | Best for |
 | --- | --- | --- | --- |
-| 高档（默认） | `sol-max` | `gpt-6.2-sol` · `max` | 跨文件功能开发、复杂重构、深度复核 |
-| 中档 | `sol-high` | `gpt-6.2-sol` · `high` | 边界清晰的单模块修改、测试与验证 |
-| 低档 | `terra-max` | `gpt-6.1-terra` · `max` | 小改动、资料检索、配图和简单网页操作 |
-| 人工确认 | `astra-*` | `gpt-6.2-astra` · `max` / `ultra` | `astra-max` 和 `astra-ultra` 均须传入 `--confirm-astra` |
+| High (default) | `sol-max` | `gpt-6.2-sol` · `max` | Cross-file features, complex refactors, and in-depth reviews |
+| Medium | `sol-high` | `gpt-6.2-sol` · `high` | Scoped module changes, testing, and verification |
+| Low | `terra-max` | `gpt-6.1-terra` · `max` | Small edits, research, images, and simple browser tasks |
+| Approval required | `astra-*` | `gpt-6.2-astra` · `max` / `ultra` | `astra-max` and `astra-ultra` require `--confirm-astra` |
 
-用户当轮明确批准后才传 `--confirm-astra`。脚本在启动 Codex 前校验该参数，遇到未确认的 Astra 请求会以退出码 `2` 终止。
+Pass `--confirm-astra` after the user explicitly approves the request in the current turn. The wrapper checks the flag before starting Codex and exits with code `2` if it is missing.
 
-## 热 / 温 / 冷三层会话
+## Hot / Warm / Cold Sessions and Auto-GC
 
-| 层级 | 何时使用 | 会话如何流转 |
+| Stage | When to use it | How it works |
 | --- | --- | --- |
-| **热** | 正在开发或返修 | 一个需求保留一个开发会话。初次执行用 `--keep-session`，返修用 `--resume <UUID> --keep-session`，延续原上下文并充分复用 Prompt Cache。 |
-| **温** | 重要功能已验收，近期可能迭代 | 用 `cleanup_codex_run.py --archive-session <UUID>` 归档，随后用 `--resume <UUID>` 时自动解档。 |
-| **冷** | 跨周、跨月升级 | 把交接要点写进项目文档，下次开新会话读取交接和当前代码。 |
+| **Hot** | Active development or follow-up fixes | Keep one development session per task with `--keep-session`. For fixes, use `--resume <UUID> --keep-session` to carry over context and reuse the prompt cache. |
+| **Warm** | A feature has passed review and may need another update soon | Archive it with `cleanup_codex_run.py --archive-session <UUID>`. The wrapper unarchives it when you next pass `--resume <UUID>`. |
+| **Cold** | Work may pick up weeks or months later | Leave a short handoff in the project docs. Start a fresh session with the notes and the current code. |
 
-检索、复核等一次性任务默认用临时会话，结束后自动清理。保活与归档会话进入插件独立台账 `.state/managed_sessions.json`，每次运行触发 GC，**合计最多保留 5 个**，**14 天未使用自动回收**。自动 GC 只按台账中的 UUID 执行，Codex Desktop 自建的未托管会话由用户自行管理。
+One-off searches and reviews use ephemeral sessions by default. Kept and archived sessions share the plugin's `.state/managed_sessions.json` registry. Auto-GC runs after each Codex execution, keeps **up to five managed sessions total**, and removes entries after **14 days of inactivity**. It acts on UUIDs in the registry, leaving manually created, unmanaged Codex Desktop sessions alone.
 
-## 快速安装
+## Quick Install
 
-**30 秒上手**。准备 Antigravity、Git、Python 3.9+ 和已登录的 Codex CLI。
+**Get started in 30 seconds.** Have Antigravity, Git, Python 3.9+, and an authenticated Codex CLI ready.
 
 ```bash
 git clone https://github.com/luojin666/antigravity-codex-subagent.git ~/.gemini/config/plugins/codex-subagent
 ```
 
-脚本优先读取 `CODEX_BIN` 环境变量，可指定可执行文件路径或命令名。未设置时，依次探测 macOS 上的 ChatGPT Desktop、Codex Desktop 内置 CLI，再查找 `PATH` 中的独立 `codex`。
+Set `CODEX_BIN` to an executable path or command name to choose a specific CLI. Otherwise, the wrapper checks the CLI bundled with ChatGPT Desktop on macOS, then Codex Desktop, then looks for a standalone `codex` on `PATH`.
 
-在 Antigravity 中用自然语言派发任务即可。
+You can now ask Antigravity to run Codex in plain language.
 
-- 「让 Codex 修复列表翻页时的重复请求，跑相关测试，再用 Git Diff 摘要帮我验收。」
-- 「用两个只读 Codex 并行检查这个模块，分别核对输入边界和测试覆盖。」
-- 「延续上次的开发会话修复复核发现的问题，验收通过后归档。」
+- “Have Codex fix the duplicate requests during list pagination, run the relevant tests, and show me the Git diff summary.”
+- “Run two read-only Codex reviews in parallel. Have one check input edge cases and the other check test coverage.”
+- “Resume the development session to fix the review findings, then archive it once the changes pass verification.”
 
-## 目录结构
+## Repository Layout
 
 ```text
 antigravity-codex-subagent/
 ├── .gitignore
 ├── LICENSE
 ├── README.md
+├── README.zh-CN.md
+├── README.ja.md
+├── README.ko.md
 ├── plugin.json
 ├── assets/
 │   ├── banner.png
@@ -114,3 +127,21 @@ antigravity-codex-subagent/
             ├── cleanup_codex_run.py
             └── run_codex.py
 ```
+
+## FAQ
+
+### Why use the Quiet Wrapper?
+
+Antigravity receives the run summary, final reply, and Git change evidence. The wrapper stores the full execution log in a temporary file and removes it after a successful run by default. Pass `--keep-log` to retain it.
+
+### What does Anti-Hedging mean here?
+
+Give Codex the working directory, scope, and acceptance criteria up front so it can act on a clear brief and report the outputs, verification, and any real blockers. [Orchestration guide](./skills/codex-orchestration/SKILL.md)
+
+### Does Auto-GC touch sessions I started in Codex Desktop?
+
+Auto-GC only processes session UUIDs tracked by the plugin. One-off reviews use ephemeral sessions by default. Use `--keep-session` for development work you plan to resume.
+
+### Why did an Astra request exit with code 2?
+
+Both `astra-max` and `astra-ultra` require explicit user approval. Once the user approves in the current turn, dispatch the request with `--confirm-astra`.
