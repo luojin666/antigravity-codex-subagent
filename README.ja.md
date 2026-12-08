@@ -40,7 +40,7 @@ flowchart LR
     Execute --> Evidence["実行結果 · Git の差分"]
     Evidence --> Verify["Antigravity<br/>仕様との照合"]
     Verify -. 修正時はセッションを再開 .-> Dispatch
-    Dispatch -.-> Sessions["セッション台帳<br/>保持 · アーカイブ · 自動 GC"]
+    Dispatch -.-> Sessions["ホットセッションプール<br/>再利用 · 自動 GC"]
 
     classDef agent fill:#F0EBFF,stroke:#7954C5,color:#331E60
     classDef runner fill:#E6F0FF,stroke:#4275BD,color:#1A3E6E
@@ -93,17 +93,21 @@ TIERS = {
 
 [`rules/AGENTS.md`](./rules/AGENTS.md) の振り分け表も更新し、Antigravity が各階層を選ぶ条件を指定します。コマンド例は [`skills/codex-orchestration/SKILL.md`](./skills/codex-orchestration/SKILL.md) にあります。
 
-自動 GC を調整するには、[`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py) の `DEFAULT_MAX_KEPT = 5`（管理対象セッション数の上限）と `DEFAULT_MAX_AGE_DAYS = 14`（未使用のまま保持する最長日数）を変更します。
+ホットセッションプールの既定値は [`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py) で変更できます。
 
-## ホット・ウォーム・コールドのセッション管理と自動 GC
+```python
+DEFAULT_HOT_TTL_MIN = 45
+DEFAULT_MAX_CONTEXT_TOKENS = 120_000
+DEFAULT_MAX_TURNS = 5
+```
 
-| 段階 | 使う場面 | セッションの扱い |
-| --- | --- | --- |
-| **ホット** | 開発中、またはレビュー後の修正中 | 1 タスクにつき 1 つの開発セッションを `--keep-session` で保持します。修正時は `--resume <UUID> --keep-session` で再開し、コンテキストとプロンプトキャッシュを再利用します。 |
-| **ウォーム** | レビュー済みで、近いうちに追加修正がありそうなとき | `cleanup_codex_run.py --archive-session <UUID>` でアーカイブします。次に `--resume <UUID>` を使うと、自動でアーカイブが解除されます。 |
-| **コールド** | 数週間後や数か月後に作業を再開するとき | プロジェクトのドキュメントに引き継ぎ事項を記録します。次回はそのメモと最新のコードを読んで新しいセッションを始めます。 |
+## ホットセッションプールと自動 GC
 
-単発の調査やレビューには、既定で一時セッションを使います。保持中とアーカイブ済みのセッションは、プラグイン専用の台帳 `.state/managed_sessions.json` で管理されます。Codex の実行後に自動 GC が走り、管理対象は**合計 5 件まで**保持され、**14 日間使われていないセッション**は削除されます。対象は台帳に登録された UUID に限られます。
+同じ Antigravity の会話で、同じリポジトリ、プロジェクト、サーバーを対象に、実装やデバッグ、実験、コードの調査を繰り返す場合は、初回に `--keep-session --label <target>` を指定します。続きは `--resume <UUID> --keep-session` でコンテキストを引き継ぎ、利用可能なプロンプトキャッシュを再利用します。独立したコードレビュー、並列調査、単発の画像生成、簡単な検索には一時セッションを使います。
+
+リポジトリで作業を始める前に `cleanup_codex_run.py --suggest --cwd <dir>` を実行すると、再利用できるセッションが表示されます。指定した作業ディレクトリに一致するものが先に表示されます。
+
+自動 GC は Codex の実行後と候補の表示前に動きます。**45 分を超えて未使用**、**入力コンテキストが 120K トークンを超過**、**5 ターン目を完了**、または親の Antigravity 会話のディレクトリが削除された場合、管理対象セッションは完全に削除されます。プールの上限は **20 件**で、超過分は最終使用時刻が古い順に削除されます。親の会話 ID は `ANTIGRAVITY_CONVERSATION_ID` から読み取るか、`--conv-id <ID>` で指定します。
 
 ## クイックインストール
 
@@ -119,7 +123,7 @@ Antigravity には自然な言葉で依頼できます。
 
 - 「一覧のページ切り替えでリクエストが重複する問題を Codex に修正させて、関連テストと Git の差分サマリーを見せて。」
 - 「読み取り専用の Codex を 2 つ並列で動かして、入力の境界条件とテストのカバレッジを別々に確認して。」
-- 「前回の開発セッションを再開してレビューの指摘を直し、検証が通ったらアーカイブして。」
+- 「このリポジトリのホットセッションを再開して、レビューの指摘を直し、関連テストをもう一度実行して。」
 
 ## ディレクトリ構成
 
@@ -158,7 +162,7 @@ Codex に作業を渡す前に、作業ディレクトリ、変更範囲、完�
 
 ### Codex Desktop で自分が開始したセッションも自動 GC の対象ですか？
 
-自動 GC の対象は、プラグインの台帳に登録されたセッション UUID だけです。単発のレビューには既定で一時セッションを使い、再開する予定の開発には `--keep-session` を使います。
+自動 GC の対象は、プラグインの台帳 `.state/managed_sessions.json` に登録されたセッション UUID だけです。
 
 ### Astra の実行が終了コード 2 で止まるのはなぜですか？
 

@@ -4,8 +4,7 @@
 Features:
 1. Redirects verbose Codex logs to /tmp; returns concise structured summary + real git evidence.
 2. Enforces explicit model tiers (sol-max, sol-high, terra-max; astra-* gated by --confirm-astra).
-3. Supports hot-layer context reuse (--keep-session / --resume <UUID>) with fixed CLI arg ordering,
-   auto-unarchive if resuming an archived managed session, and bounded auto-GC (max 5 kept / 14d TTL).
+3. Supports hot-cache context reuse (--keep-session / --resume <UUID>) with bounded auto-GC.
 4. Cleans up ephemeral session artifacts and temporary files immediately after each run.
 """
 
@@ -40,8 +39,8 @@ def parse_raw_log(log_text: str) -> dict:
         "tokens_used": "",
     }
     m = re.search(r"^session id:\s*([0-9a-fA-F-]{36})\s*$", log_text, re.MULTILINE)
-    if m:
-        info["session_id"] = m.group(1)
+    if m and cleanup_codex_run.UUID_RE.fullmatch(m.group(1)):
+        info["session_id"] = m.group(1).lower()
     m = re.search(r"^model:\s*(.+?)\s*$", log_text, re.MULTILINE)
     if m:
         info["model"] = m.group(1)
@@ -149,22 +148,22 @@ def main() -> int:
     parser.add_argument(
         "--keep-session",
         action="store_true",
-        help="Keep session persisted and tracked in managed_sessions.json for --resume follow-ups.",
+        help="Keep an eligible session in the hot pool for --resume follow-ups.",
     )
     parser.add_argument(
         "--label",
         default="",
-        help="Short feature/task label stored with a kept session (e.g. 'care-modal-fix').",
+        help="Short repo, project, or server label stored with a kept session.",
     )
     parser.add_argument(
         "--resume",
         default="",
-        help="Resume an existing session UUID (auto-unarchives if previously archived).",
+        help="Resume an existing session UUID.",
     )
     parser.add_argument(
-        "--archive-after",
-        action="store_true",
-        help="Archive the session after this turn finishes (hides from active list; keeps resumable within GC cap).",
+        "--conv-id",
+        default=os.environ.get("ANTIGRAVITY_CONVERSATION_ID", ""),
+        help="Owner conversation ID (defaults to ANTIGRAVITY_CONVERSATION_ID).",
     )
     parser.add_argument(
         "--keep-log",
@@ -196,11 +195,17 @@ def main() -> int:
     else:
         prompt_text = args.prompt
 
-    # Auto-unarchive if resuming an archived managed session
-    resume_sid = args.resume.strip()
+    resume_sid = args.resume.strip().lower()
     if resume_sid:
-        if cleanup_codex_run.get_managed_status(resume_sid) == "archived":
-            cleanup_codex_run.unarchive_session(resume_sid)
+        if not cleanup_codex_run.UUID_RE.fullmatch(resume_sid):
+            parser.error("--resume requires a session UUID")
+        with cleanup_codex_run.registry_lock():
+            prior = cleanup_codex_run.load_registry()["sessions"].get(resume_sid)
+            if prior is not None and not cleanup_codex_run.is_hot_session(
+                resume_sid, prior, time.time()
+            ):
+                cleanup_codex_run.cleanup_session(resume_sid, [], [])
+                parser.error(f"managed session {resume_sid} is no longer hot")
 
     model_id, effort = TIERS[args.tier]
     run_tag = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
@@ -222,8 +227,6 @@ def main() -> int:
     for extra_dir in args.add_dir:
         cmd.extend(["--add-dir", extra_dir])
 
-    persist_session = args.keep_session or args.archive_after
-
     if resume_sid:
         cmd.extend([
             "resume",
@@ -234,7 +237,7 @@ def main() -> int:
             prompt_text,
         ])
     else:
-        if not persist_session:
+        if not args.keep_session:
             cmd.append("--ephemeral")
         if args.worktree:
             cmd.append("--worktree")
@@ -272,33 +275,50 @@ def main() -> int:
         except OSError:
             pass
 
-    git_evidence = ""
-    if args.sandbox != "read-only" and not args.no_git_diff:
-        git_evidence = collect_git_evidence(args.cwd, start_time)
-
-    # Lifecycle handling: keep, archive, or immediately clean up
     removed_files = []
     deleted_sessions = []
     sid = meta["session_id"] or resume_sid
-    lifecycle_note = ""
+    kept_hot = False
+    lifecycle_note = "no-session-id"
 
     if sid:
-        if args.archive_after and proc.returncode == 0:
-            archived_ok = cleanup_codex_run.archive_session(sid, label=args.label)
-            lifecycle_note = "archived" if archived_ok else "kept(archive-failed)"
-        elif args.keep_session:
-            cleanup_codex_run.record_managed_session(
-                sid, label=args.label, cwd=args.cwd, status="active"
-            )
-            lifecycle_note = "kept(active)"
-        else:
-            try:
-                cleanup_codex_run.cleanup_session(sid, removed_files, deleted_sessions)
-                lifecycle_note = f"cleaned(sessions={len(deleted_sessions)})"
-            except Exception as exc:
-                lifecycle_note = f"cleanup-warn({exc})"
-    else:
-        lifecycle_note = "no-session-id"
+        lifecycle_note = ""
+        ctx_tokens = cleanup_codex_run.read_last_context_tokens(sid)
+        if not ctx_tokens:
+            ctx_tokens = int(meta["tokens_used"].replace(",", "") or 0)
+
+        with cleanup_codex_run.registry_lock():
+            if args.keep_session and proc.returncode == 0:
+                prior = cleanup_codex_run.load_registry()["sessions"].get(resume_sid, {})
+                turns = prior.get("turns", 0) + 1
+                max_ctx = cleanup_codex_run.DEFAULT_MAX_CONTEXT_TOKENS
+                max_turns = cleanup_codex_run.DEFAULT_MAX_TURNS
+                ttl = cleanup_codex_run.DEFAULT_HOT_TTL_MIN
+                if ctx_tokens > max_ctx:
+                    lifecycle_note = f"retired(ctx>{max_ctx // 1000}k)"
+                elif turns >= max_turns:
+                    lifecycle_note = f"retired(turns>={max_turns})"
+                else:
+                    cleanup_codex_run.record_managed_session(
+                        sid,
+                        label=args.label,
+                        cwd=args.cwd,
+                        owner_conv_id=args.conv_id,
+                        turns=turns,
+                        last_context_tokens=ctx_tokens,
+                    )
+                    kept_hot = True
+                    lifecycle_note = (
+                        f"kept(hot, turns={turns}/{max_turns}, "
+                        f"ctx={ctx_tokens // 1000}k/{max_ctx // 1000}k, ttl={ttl}m)"
+                    )
+            if not kept_hot:
+                try:
+                    cleanup_codex_run.cleanup_session(sid, removed_files, deleted_sessions)
+                    lifecycle_note = lifecycle_note or f"cleaned(sessions={len(deleted_sessions)})"
+                except (OSError, ValueError) as exc:
+                    note = f"cleanup-warn({exc})"
+                    lifecycle_note = f"{lifecycle_note}, {note}" if lifecycle_note else note
 
     cleanup_codex_run.remove_if_exists(out_file, removed_files)
     keep_raw = args.keep_log or proc.returncode != 0
@@ -312,8 +332,11 @@ def main() -> int:
         ):
             cleanup_codex_run.remove_if_exists(args.prompt_file, removed_files)
 
-    # Always run bounded GC on agent-managed sessions (max 5 kept, 14d TTL) + stale /tmp files
-    gc_stats = cleanup_codex_run.gc_managed_sessions(exclude_sid=sid if persist_session else "")
+    gc_stats = cleanup_codex_run.gc_managed_sessions(exclude_sid=sid if kept_hot else "")
+
+    git_evidence = ""
+    if args.sandbox != "read-only" and not args.no_git_diff:
+        git_evidence = collect_git_evidence(args.cwd, start_time)
 
     # Print concise, high-signal report
     status_str = "ok" if proc.returncode == 0 else "failed"
@@ -326,7 +349,7 @@ def main() -> int:
     print(
         f"session_id: {sid or '(unknown)'} "
         f"({lifecycle_note}, files_cleaned={len(removed_files)}, "
-        f"managed_kept={gc_stats['remaining_managed']}/{cleanup_codex_run.DEFAULT_MAX_KEPT})"
+        f"managed_kept={gc_stats['remaining_managed']}/{cleanup_codex_run.DEFAULT_SAFETY_CAP})"
     )
     if meta["tokens_used"]:
         print(f"tokens_used: {meta['tokens_used']}")

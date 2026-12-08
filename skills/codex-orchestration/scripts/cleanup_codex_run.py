@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Clean up, archive, and garbage-collect agent-managed Codex CLI runs.
+"""Clean up and discover reusable, agent-managed Codex CLI sessions.
 
-Strictly scoped to exact UUIDs passed on the CLI or tracked in the plugin's own
-managed_sessions.json registry so it NEVER touches sessions opened manually by
-the user in Codex Desktop.
+Explicit cleanup accepts exact UUIDs. Automatic cleanup uses the plugin's
+managed_sessions.json registry.
 """
 
 import argparse
+import fcntl
 import glob
 import json
 import os
@@ -16,12 +16,14 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 CODEX_HOME = os.path.expanduser("~/.codex")
 WORKTREES_ROOT = os.path.realpath(os.path.join(CODEX_HOME, "worktrees"))
+ANTIGRAVITY_BRAIN = os.path.expanduser("~/.gemini/antigravity/brain")
 
 PLUGIN_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
@@ -29,8 +31,10 @@ PLUGIN_ROOT = os.path.abspath(
 STATE_DIR = os.path.join(PLUGIN_ROOT, ".state")
 REGISTRY_PATH = os.path.join(STATE_DIR, "managed_sessions.json")
 
-DEFAULT_MAX_KEPT = 5
-DEFAULT_MAX_AGE_DAYS = 14
+DEFAULT_HOT_TTL_MIN = 45
+DEFAULT_MAX_CONTEXT_TOKENS = 120_000
+DEFAULT_MAX_TURNS = 5
+DEFAULT_SAFETY_CAP = 20
 STALE_TMP_AGE_SEC = 24 * 3600
 
 
@@ -49,6 +53,15 @@ def resolve_codex_bin() -> str:
     return shutil.which("codex") or "codex"
 
 
+@contextmanager
+def registry_lock():
+    # Serialize registry updates and eviction decisions across wrapper processes.
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(REGISTRY_PATH + ".lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def load_registry() -> dict:
     if not os.path.exists(REGISTRY_PATH):
         return {"sessions": {}}
@@ -56,8 +69,13 @@ def load_registry() -> dict:
         with open(REGISTRY_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict) and isinstance(data.get("sessions"), dict):
+            data["sessions"] = {
+                sid: entry
+                for sid, entry in data["sessions"].items()
+                if UUID_RE.fullmatch(sid) and isinstance(entry, dict)
+            }
             return data
-    except Exception:
+    except (OSError, ValueError):
         pass
     return {"sessions": {}}
 
@@ -71,26 +89,28 @@ def save_registry(data: dict) -> None:
 
 
 def record_managed_session(
-    sid: str, label: str = "", cwd: str = "", status: str = "active"
+    sid: str,
+    label: str = "",
+    cwd: str = "",
+    owner_conv_id: str = "",
+    turns: int = 1,
+    last_context_tokens: int = 0,
 ) -> None:
-    if not UUID_RE.match(sid):
+    if not UUID_RE.fullmatch(sid):
         return
     now = time.time()
     reg = load_registry()
     entry = reg["sessions"].get(sid, {})
-    entry["session_id"] = sid
-    if label:
-        entry["label"] = label
-    elif "label" not in entry:
-        entry["label"] = ""
-    if cwd:
-        entry["cwd"] = cwd
-    elif "cwd" not in entry:
-        entry["cwd"] = ""
-    entry["status"] = status
-    entry.setdefault("created_at", now)
-    entry["last_used_at"] = now
-    reg["sessions"][sid] = entry
+    reg["sessions"][sid] = {
+        "session_id": sid,
+        "label": label or entry.get("label", ""),
+        "cwd": os.path.realpath(cwd) if cwd else entry.get("cwd", ""),
+        "owner_conv_id": owner_conv_id or entry.get("owner_conv_id", ""),
+        "turns": turns,
+        "last_context_tokens": last_context_tokens,
+        "created_at": entry.get("created_at", now),
+        "last_used_at": now,
+    }
     save_registry(reg)
 
 
@@ -101,10 +121,56 @@ def remove_from_registry(sid: str) -> None:
         save_registry(reg)
 
 
-def get_managed_status(sid: str) -> str:
-    reg = load_registry()
-    entry = reg["sessions"].get(sid)
-    return entry.get("status", "") if isinstance(entry, dict) else ""
+def rollout_pattern(sid: str) -> str:
+    return os.path.join(CODEX_HOME, "sessions", "**", f"*{sid}*.jsonl")
+
+
+def read_last_context_tokens(sid: str) -> int:
+    """Read input tokens from the latest token-count event in the session rollout."""
+    if not UUID_RE.fullmatch(sid):
+        return 0
+
+    latest_event = {}
+    latest_mtime = float("-inf")
+    for path in glob.iglob(rollout_pattern(sid), recursive=True):
+        try:
+            mtime = os.path.getmtime(path)
+            if mtime < latest_mtime:
+                continue
+            event = {}
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if '"token_count"' not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(record, dict):
+                        continue
+                    payload = record.get("payload")
+                    if record.get("type") == "token_count":
+                        event = record
+                    elif isinstance(payload, dict) and payload.get("type") == "token_count":
+                        event = payload
+            if event:
+                latest_event = event
+                latest_mtime = mtime
+        except OSError:
+            continue
+
+    info = latest_event.get("info")
+    for usage_key in ("last_token_usage", "total_token_usage"):
+        for source in (latest_event, info):
+            usage = source.get(usage_key) if isinstance(source, dict) else None
+            if not isinstance(usage, dict):
+                continue
+            tokens = usage.get("input_tokens")
+            if not tokens and usage_key == "total_token_usage":
+                tokens = usage.get("total_tokens")
+            if isinstance(tokens, int) and tokens > 0:
+                return tokens
+    return 0
 
 
 def session_persisted(sid: str) -> bool:
@@ -117,10 +183,7 @@ def session_persisted(sid: str) -> bool:
         except OSError:
             pass
 
-    rollouts = glob.glob(
-        os.path.join(CODEX_HOME, "sessions", "**", f"*{sid}*.jsonl"), recursive=True
-    )
-    if rollouts:
+    if glob.glob(rollout_pattern(sid), recursive=True):
         return True
 
     arch = glob.glob(os.path.join(CODEX_HOME, "archived_sessions", f"*{sid}*.jsonl"))
@@ -153,45 +216,8 @@ def remove_if_exists(path: str, removed: list) -> None:
         print(f"warn: could not remove {path}: {exc}", file=sys.stderr)
 
 
-def archive_session(sid: str, label: str = "") -> bool:
-    if not UUID_RE.match(sid):
-        raise ValueError(f"Refusing invalid session UUID: {sid!r}")
-    codex_bin = shutil.which(resolve_codex_bin())
-    if not codex_bin:
-        return False
-    res = subprocess.run(
-        [codex_bin, "archive", sid],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if res.returncode == 0:
-        record_managed_session(sid, label=label, status="archived")
-        return True
-    print(f"warn: codex archive {sid} failed: {res.stderr.strip()}", file=sys.stderr)
-    return False
-
-
-def unarchive_session(sid: str) -> bool:
-    if not UUID_RE.match(sid):
-        raise ValueError(f"Refusing invalid session UUID: {sid!r}")
-    codex_bin = shutil.which(resolve_codex_bin())
-    if not codex_bin:
-        return False
-    res = subprocess.run(
-        [codex_bin, "unarchive", sid],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if res.returncode == 0:
-        record_managed_session(sid, status="active")
-        return True
-    return False
-
-
 def cleanup_session(sid: str, removed: list, deleted_sessions: list) -> None:
-    if not UUID_RE.match(sid):
+    if not UUID_RE.fullmatch(sid):
         raise ValueError(f"Refusing invalid session UUID: {sid!r}")
 
     codex_bin = shutil.which(resolve_codex_bin())
@@ -209,7 +235,7 @@ def cleanup_session(sid: str, removed: list, deleted_sessions: list) -> None:
         os.path.join(CODEX_HOME, "shell_snapshots", f"{sid}*.sh"),
         os.path.join(CODEX_HOME, "thread-writer-locks", f"{sid}.lock"),
         os.path.join(CODEX_HOME, "browser", "sessions", f"{sid}.toml"),
-        os.path.join(CODEX_HOME, "sessions", "**", f"*{sid}*.jsonl"),
+        rollout_pattern(sid),
         os.path.join(CODEX_HOME, "archived_sessions", f"*{sid}*.jsonl"),
     ]
     for pat in patterns:
@@ -245,51 +271,66 @@ def cleanup_worktree(wt_path: str, removed_worktrees: list) -> None:
         print(f"warn: could not remove worktree {real_wt}: {exc}", file=sys.stderr)
 
 
+def last_used_at(entry: dict) -> float:
+    return float(entry.get("last_used_at", entry.get("created_at", 0)))
+
+
+def context_tokens(sid: str, entry: dict) -> int:
+    if "last_context_tokens" in entry:
+        return entry["last_context_tokens"]
+    # Registries from before v2.3 recorded neither context size nor turns.
+    return read_last_context_tokens(sid)
+
+
+def is_hot_session(
+    sid: str,
+    entry: dict,
+    now: float,
+    max_idle_min: float = DEFAULT_HOT_TTL_MIN,
+    max_context_tokens: int = DEFAULT_MAX_CONTEXT_TOKENS,
+    max_turns: int = DEFAULT_MAX_TURNS,
+) -> bool:
+    owner = entry.get("owner_conv_id", "")
+    return (
+        now - last_used_at(entry) <= max_idle_min * 60
+        and entry.get("turns", 0) < max_turns
+        and entry.get("status") != "archived"
+        and (not owner or os.path.exists(os.path.join(ANTIGRAVITY_BRAIN, owner)))
+        and context_tokens(sid, entry) <= max_context_tokens
+    )
+
+
 def gc_managed_sessions(
-    max_kept: int = DEFAULT_MAX_KEPT,
-    max_age_days: float = DEFAULT_MAX_AGE_DAYS,
+    max_idle_min: float = DEFAULT_HOT_TTL_MIN,
+    max_context_tokens: int = DEFAULT_MAX_CONTEXT_TOKENS,
+    max_turns: int = DEFAULT_MAX_TURNS,
+    safety_cap: int = DEFAULT_SAFETY_CAP,
     exclude_sid: str = "",
 ) -> dict:
-    """Enforce TTL and hard cap on agent-managed sessions + prune stale /tmp/codex-* files."""
-    now = time.time()
-    cutoff = now - max_age_days * 86400.0
-    reg = load_registry()
-    entries = list(reg["sessions"].values())
-
-    evicted_sids = []
+    """Delete sessions outside the hot pool and prune stale /tmp/codex-* files."""
+    evicted = 0
     removed_files = []
     deleted_sessions = []
 
-    # 1. Evict sessions older than TTL
-    survivors = []
-    for e in entries:
-        sid = e.get("session_id", "")
-        last_used = float(e.get("last_used_at", e.get("created_at", 0)))
-        if sid and sid != exclude_sid and last_used < cutoff:
-            cleanup_session(sid, removed_files, deleted_sessions)
-            evicted_sids.append(sid)
-        else:
-            survivors.append(e)
-
-    # 2. Enforce hard cap (evict oldest first, preferring archived over active)
-    if len(survivors) > max_kept:
-        survivors.sort(
-            key=lambda x: (
-                0 if x.get("status") == "archived" else 1,
-                float(x.get("last_used_at", x.get("created_at", 0))),
-            )
-        )
-        excess = len(survivors) - max_kept
-        for e in survivors:
-            if excess <= 0:
-                break
-            sid = e.get("session_id", "")
-            if sid and sid != exclude_sid:
+    with registry_lock():
+        now = time.time()
+        survivors = []
+        for sid, entry in load_registry()["sessions"].items():
+            if sid != exclude_sid and not is_hot_session(
+                sid, entry, now, max_idle_min, max_context_tokens, max_turns
+            ):
                 cleanup_session(sid, removed_files, deleted_sessions)
-                evicted_sids.append(sid)
-                excess -= 1
+                evicted += 1
+            else:
+                survivors.append((last_used_at(entry), sid))
 
-    # 3. Prune stale /tmp/codex-* files older than 24h
+        excess = max(0, len(survivors) - safety_cap)
+        candidates = sorted(item for item in survivors if item[1] != exclude_sid)
+        for _, sid in candidates[:excess]:
+            cleanup_session(sid, removed_files, deleted_sessions)
+            evicted += 1
+        remaining = len(load_registry()["sessions"])
+
     pruned_tmp = []
     for p in glob.glob("/tmp/codex-*"):
         try:
@@ -299,32 +340,47 @@ def gc_managed_sessions(
             pass
 
     return {
-        "evicted_sessions": len(evicted_sids),
+        "evicted_sessions": evicted,
         "pruned_tmp": len(pruned_tmp),
-        "remaining_managed": len(load_registry()["sessions"]),
+        "remaining_managed": remaining,
     }
+
+
+def print_suggestions(cwd: str) -> None:
+    target = os.path.realpath(os.path.expanduser(cwd)) if cwd else ""
+    sessions = load_registry()["sessions"]
+    if not sessions:
+        print("(no hot reusable sessions)")
+        return
+
+    def rank(item):
+        _, entry = item
+        session_cwd = entry.get("cwd", "")
+        matches = target and session_cwd and os.path.realpath(session_cwd) == target
+        return (not matches, -last_used_at(entry))
+
+    now = time.time()
+    for sid, entry in sorted(sessions.items(), key=rank):
+        label = " ".join(entry.get("label", "").splitlines())
+        session_cwd = " ".join(entry.get("cwd", "").splitlines())
+        age = int(max(0, now - last_used_at(entry)) / 60)
+        ctx = context_tokens(sid, entry)
+        print(
+            f"{sid} | label={label} | age={age}m | "
+            f"turns={entry.get('turns', 0)}/{DEFAULT_MAX_TURNS} | "
+            f"ctx={ctx // 1000}k/{DEFAULT_MAX_CONTEXT_TOKENS // 1000}k | cwd={session_cwd}"
+        )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Clean up, archive, or GC agent-managed Codex subagent runs."
+        description="Clean up agent-managed Codex runs and discover hot sessions."
     )
     parser.add_argument(
         "--session-id",
         action="append",
         default=[],
         help="Exact 36-char UUID of the Codex session to permanently delete (repeatable).",
-    )
-    parser.add_argument(
-        "--archive-session",
-        action="append",
-        default=[],
-        help="Exact 36-char UUID of the Codex session to archive (hide from active list).",
-    )
-    parser.add_argument(
-        "--label",
-        default="",
-        help="Optional label when archiving a session.",
     )
     parser.add_argument(
         "--output-file",
@@ -341,33 +397,29 @@ def main() -> int:
     parser.add_argument(
         "--gc",
         action="store_true",
-        help="Run TTL + max-kept garbage collection on agent-managed sessions and stale /tmp files.",
+        help="Garbage-collect ineligible managed sessions and stale /tmp files.",
     )
     parser.add_argument(
         "--list-managed",
         action="store_true",
         help="List currently tracked agent-managed sessions.",
     )
-    parser.add_argument("--max-kept", type=int, default=DEFAULT_MAX_KEPT)
-    parser.add_argument("--max-age-days", type=float, default=DEFAULT_MAX_AGE_DAYS)
+    parser.add_argument(
+        "--suggest",
+        action="store_true",
+        help="Run GC and list reusable hot sessions.",
+    )
+    parser.add_argument("--cwd", default="", help="List hot sessions for this directory first.")
     args = parser.parse_args()
-
-    if args.list_managed:
-        reg = load_registry()
-        print(json.dumps(reg, indent=2, ensure_ascii=False))
-        return 0
 
     removed = []
     deleted_sessions = []
-    archived_sessions = []
     removed_worktrees = []
 
-    for sid in args.session_id:
-        cleanup_session(sid.strip(), removed, deleted_sessions)
-
-    for sid in args.archive_session:
-        if archive_session(sid.strip(), label=args.label):
-            archived_sessions.append(sid.strip())
+    if args.session_id:
+        with registry_lock():
+            for sid in args.session_id:
+                cleanup_session(sid.strip().lower(), removed, deleted_sessions)
 
     for out_file in args.output_file:
         real = os.path.abspath(out_file)
@@ -379,15 +431,16 @@ def main() -> int:
     for wt in args.worktree_path:
         cleanup_worktree(wt.strip(), removed_worktrees)
 
-    gc_stats = None
-    if args.gc or archived_sessions:
-        gc_stats = gc_managed_sessions(
-            max_kept=args.max_kept, max_age_days=args.max_age_days
-        )
+    gc_stats = gc_managed_sessions() if args.gc or args.suggest else None
+    if args.suggest:
+        print_suggestions(args.cwd)
+        return 0
+    if args.list_managed:
+        print(json.dumps(load_registry(), indent=2, ensure_ascii=False))
+        return 0
 
     summary = (
         f"cleanup complete: deleted_sessions={len(deleted_sessions)} "
-        f"archived_sessions={len(archived_sessions)} "
         f"removed_files={len(removed)} removed_worktrees={len(removed_worktrees)}"
     )
     if gc_stats:

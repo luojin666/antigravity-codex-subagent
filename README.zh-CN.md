@@ -40,7 +40,7 @@ flowchart LR
     Execute --> Evidence["最终结论 · Git Diff"]
     Evidence --> Verify["Antigravity<br/>对照规格验收"]
     Verify -. 返修时续接会话 .-> Dispatch
-    Dispatch -.-> Sessions["会话台账<br/>保活 · 归档 · GC"]
+    Dispatch -.-> Sessions["热会话池<br/>复用 · 自动回收"]
 
     classDef agent fill:#F0EBFF,stroke:#7954C5,color:#331E60
     classDef runner fill:#E6F0FF,stroke:#4275BD,color:#1A3E6E
@@ -93,17 +93,21 @@ TIERS = {
 
 同步更新 [`rules/AGENTS.md`](./rules/AGENTS.md) 中的路由表，指定 Antigravity 在哪些情况下选择各档位。命令示例见 [`skills/codex-orchestration/SKILL.md`](./skills/codex-orchestration/SKILL.md)。
 
-如需调整自动回收，可修改 [`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py) 中的 `DEFAULT_MAX_KEPT = 5`（托管会话数量上限）和 `DEFAULT_MAX_AGE_DAYS = 14`（允许闲置的最长天数）。
+在 [`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py) 中可调整热会话池的默认值。
 
-## 热 / 温 / 冷三层会话
+```python
+DEFAULT_HOT_TTL_MIN = 45
+DEFAULT_MAX_CONTEXT_TOKENS = 120_000
+DEFAULT_MAX_TURNS = 5
+```
 
-| 层级 | 何时使用 | 会话如何流转 |
-| --- | --- | --- |
-| **热** | 正在开发或返修 | 一个需求保留一个开发会话。初次执行用 `--keep-session`，返修用 `--resume <UUID> --keep-session`，复用原有上下文和提示词缓存。 |
-| **温** | 重要功能已验收，近期可能迭代 | 用 `cleanup_codex_run.py --archive-session <UUID>` 归档，随后用 `--resume <UUID>` 时自动解档。 |
-| **冷** | 跨周、跨月升级 | 把交接要点写进项目文档，下次开新会话读取交接和当前代码。 |
+## 热会话池与自动回收
 
-检索、复核等一次性任务默认用临时会话，结束后自动清理。保活与归档会话进入插件独立台账 `.state/managed_sessions.json`，每次运行触发 GC，**合计最多保留 5 个**，**14 天未使用自动回收**。自动 GC 只按台账中的 UUID 执行，Codex Desktop 自建的未托管会话由用户自行管理。
+在同一个 Antigravity 对话内，针对同一仓库、项目或服务器迭代编码、调试、做实验或反复检查代码时，首轮使用 `--keep-session --label <target>`，后续用 `--resume <UUID> --keep-session` 续接上下文，并在提示词缓存可用时复用缓存。独立代码复核、并行调研、一次性生图和快速查询使用临时会话。
+
+开始处理仓库前，用 `cleanup_codex_run.py --suggest --cwd <dir>` 查询符合条件的会话。与指定工作目录匹配的会话排在前面。
+
+每次 Codex 执行后及查询建议前都会运行 GC。托管会话在**空闲超过 45 分钟**、**输入上下文超过 120K token**、**完成第 5 轮**或父 Antigravity 对话目录被删除时会被永久删除。池内最多保留 **20 个会话**，超额时优先回收最久未使用的会话。父对话 ID 取自 `ANTIGRAVITY_CONVERSATION_ID`，也可通过 `--conv-id <ID>` 指定。
 
 ## 快速安装
 
@@ -119,7 +123,7 @@ git clone https://github.com/luojin666/antigravity-codex-subagent.git ~/.gemini/
 
 - 「让 Codex 修复列表翻页时的重复请求，跑相关测试，再用 Git Diff 摘要帮我验收。」
 - 「用两个只读 Codex 并行检查这个模块，分别核对输入边界和测试覆盖。」
-- 「延续上次的开发会话修复复核发现的问题，验收通过后归档。」
+- 「续接这个仓库的热会话，修复复核发现的问题，再跑一遍相关测试。」
 
 ## 目录结构
 
@@ -158,7 +162,7 @@ Antigravity 收到执行摘要、最终回复和 Git 改动信息。完整过程
 
 ### 自动回收会影响我在 Codex Desktop 手动开的会话吗？
 
-Auto-GC 只处理插件台账记录的会话 UUID。一次性复核默认使用临时会话，需要续接的开发任务可以用 `--keep-session` 保留。
+Auto-GC 只处理插件台账 `.state/managed_sessions.json` 中的会话 UUID。
 
 ### 为什么 Astra 请求返回退出码 2？
 

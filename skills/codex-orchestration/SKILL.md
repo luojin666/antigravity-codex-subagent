@@ -1,19 +1,19 @@
 ---
 name: codex-orchestration
 description: >-
-  Quiet auto-cleaning wrapper (`run_codex.py`), hot/warm/cold session reuse
-  with bounded auto-GC (`--keep-session`, `--resume`, `--archive-session`),
+  Quiet auto-cleaning wrapper (`run_codex.py`), target-based hot session reuse
+  with bounded auto-GC (`--keep-session`, `--resume`, `--suggest`),
   adaptive multi-Codex orchestration patterns, and anti-hedging prompt
   templates for the local Codex CLI (`gpt-6.2-sol` / `gpt-6.1-terra`).
 ---
 
-# Codex 全能执行器调度手册（v2.2 静音 + 复用 + 硬上限回收）
+# Codex 调度手册（v2.3.0）
 
 静音包装脚本调用本机 Codex CLI，优先使用 `CODEX_BIN`，然后依次探测 ChatGPT Desktop、Codex Desktop 内置 CLI 和 `PATH` 中的 `codex`。
 
 `python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py`
 
-收尾/归档/查询管理脚本：
+清理与热会话查询脚本
 
 `python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/cleanup_codex_run.py`
 
@@ -22,40 +22,47 @@ description: >-
 - 使用 `run_command` 并设 `BypassSandbox: true`、`WaitMsBeforeAsync: 5000`（多路并发用 `500`）、`NotificationTimeoutSeconds: 300`。
 - **禁止拼接 Shell 语法**（不用 `&&`、`;`、`|`、`$VAR`、`$(...)`），保证命令前缀可被「始终允许」匹配。
 - **长 Prompt 写文件传参**：先在沙盒内用 `write_file` 写 `/tmp/codex-prompt-<slug>.txt`，再传 `--prompt-file /tmp/codex-prompt-<slug>.txt`（执行成功后脚本自动删掉该临时文件）。
+- 常规路由使用 `sol-max`（默认）、`sol-high` 或 `terra-max`。`astra-*` 必须先取得用户当轮明确批准，再传 `--confirm-astra`。
 
-## 2. 会话生命周期模板（热复用 / 温归档 / 硬上限 GC）
+## 2. 按目标复用热会话
 
-### A. 一次性任务（默认无痕即毁：检索、独立复核、跑测、联网调研、生图）
+### 发现可复用会话
+
+开始处理仓库前查询热会话。结果优先显示匹配工作目录的会话。选择本对话中对应目标的 UUID，或为该目标新建会话。
+
+```bash
+python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/cleanup_codex_run.py --suggest --cwd /path/to/repo
+```
+
+### 一次性任务
+
+独立代码复核、并行调研、一次性生图和快速查询使用临时会话，省略 `--keep-session`。
+
 ```bash
 python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-max --sandbox read-only --cwd /path/to/repo --prompt-file /tmp/codex-prompt-review.txt
 ```
-*(需要联网搜索时追加 `--search`，如调研任务常用 `--tier terra-max --sandbox read-only --search --no-git-diff`。)*
 
-### B. 主开发任务（热层保活：1 个需求最多保留 1 个开发会话）
+联网调研可用 `--tier terra-max --sandbox read-only --search --no-git-diff`。
+
+### 首轮执行与续接
+
+在同一个 Antigravity 对话内，针对同一仓库、项目或服务器迭代编码、调试、做实验或反复检查代码时，首轮用 `--keep-session --label <target>`，后续用 `--resume <UUID> --keep-session` 续接同一目标的热会话。
+
 ```bash
-python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-max --sandbox workspace-write --keep-session --label feature-slug --cwd /path/to/repo --prompt-file /tmp/codex-prompt-impl.txt
+python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-max --sandbox workspace-write --keep-session --label target-slug --cwd /path/to/repo --prompt-file /tmp/codex-prompt-impl.txt
 ```
-从输出摘要里记下 `session_id: <UUID>`。
 
-### C. 返修 / 追改（原会话 `--resume` 复用上下文与 Prompt Cache）
+从输出摘要中记录目标及其 `session_id`，用实际 UUID 替换 `SESSION_UUID`。
+
 ```bash
-python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-max --sandbox workspace-write --resume <UUID> --keep-session --cwd /path/to/repo --prompt-file /tmp/codex-prompt-fix.txt
+python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-max --sandbox workspace-write --resume SESSION_UUID --keep-session --cwd /path/to/repo --prompt-file /tmp/codex-prompt-fix.txt
 ```
-*(若该会话之前已被归档，`--resume` 会自动先执行 `codex unarchive` 复活它；若确认这是最后一轮修复，去掉 `--keep-session` 即可在跑完后自动销毁，或改加 `--archive-after` 跑完自动归档。)*
 
-### D. 验收收尾（删除或归档，绝不堆积）
-- **常规需求（验收完彻底删除）**：
-  ```bash
-  python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/cleanup_codex_run.py --session-id <UUID>
-  ```
-- **重要大功能（短期内可能升级，归档隐藏，受 5 个上限 + 14 天 TTL 自动回收保护）**：
-  ```bash
-  python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/cleanup_codex_run.py --archive-session <UUID> --label feature-slug
-  ```
-- **查看当前由我管理的保活/归档会话**：
-  ```bash
-  python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/cleanup_codex_run.py --list-managed
-  ```
+### 自动回收
+
+脚本从 `ANTIGRAVITY_CONVERSATION_ID` 获取父对话 ID，也可传入 `--conv-id <ID>`。每次运行后和 `--suggest` 查询时会永久删除空闲超过 **45 分钟**、输入上下文超过 **120K token**、已完成 **5 轮**或父对话目录 `~/.gemini/antigravity/brain/<ID>` 已删除的托管会话。池内超过 **20 个**时按最后使用时间从旧到新回收。
+
+用 `--gc` 手动运行回收，`--list-managed` 查看台账，或用 `--session-id <UUID>` 删除指定会话。
 
 ## 3. 生图、浏览器与 Worktree 模板
 

@@ -40,7 +40,7 @@ flowchart LR
     Execute --> Evidence["Final result · Git diff"]
     Evidence --> Verify["Antigravity<br/>Check against the brief"]
     Verify -. Resume for follow-up fixes .-> Dispatch
-    Dispatch -.-> Sessions["Session registry<br/>Keep · Archive · Auto-GC"]
+    Dispatch -.-> Sessions["Hot session pool<br/>Reuse · Auto-GC"]
 
     classDef agent fill:#F0EBFF,stroke:#7954C5,color:#331E60
     classDef runner fill:#E6F0FF,stroke:#4275BD,color:#1A3E6E
@@ -93,17 +93,21 @@ TIERS = {
 
 Update the routing table in [`rules/AGENTS.md`](./rules/AGENTS.md) to tell Antigravity when to choose each tier. See [`skills/codex-orchestration/SKILL.md`](./skills/codex-orchestration/SKILL.md) for command examples.
 
-To adjust automatic cleanup, edit `DEFAULT_MAX_KEPT = 5` (maximum managed sessions) and `DEFAULT_MAX_AGE_DAYS = 14` (maximum days of inactivity) in [`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py).
+Adjust the hot session pool defaults in [`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py).
 
-## Hot / Warm / Cold Sessions and Auto-GC
+```python
+DEFAULT_HOT_TTL_MIN = 45
+DEFAULT_MAX_CONTEXT_TOKENS = 120_000
+DEFAULT_MAX_TURNS = 5
+```
 
-| Stage | When to use it | How it works |
-| --- | --- | --- |
-| **Hot** | Active development or follow-up fixes | Keep one development session per task with `--keep-session`. For fixes, use `--resume <UUID> --keep-session` to carry over context and reuse the prompt cache. |
-| **Warm** | A feature has passed review and may need another update soon | Archive it with `cleanup_codex_run.py --archive-session <UUID>`. The wrapper unarchives it when you next pass `--resume <UUID>`. |
-| **Cold** | Work may pick up weeks or months later | Leave a short handoff in the project docs. Start a fresh session with the notes and the current code. |
+## Hot-Cache-Only Session Pool
 
-One-off searches and reviews use ephemeral sessions by default. Kept and archived sessions share the plugin's `.state/managed_sessions.json` registry. Auto-GC runs after each Codex execution, keeps **up to five managed sessions total**, and removes entries after **14 days of inactivity**. It acts on UUIDs in the registry, leaving manually created, unmanaged Codex Desktop sessions alone.
+For iterative coding, debugging, experiments, or repeated code inspection on the same repo, project, or server within one Antigravity conversation, start with `--keep-session --label <target>`. Follow up with `--resume <UUID> --keep-session` to carry over context and reuse the prompt cache when available. Independent code reviews, parallel research, one-off image generation, and quick lookups use ephemeral sessions.
+
+Before starting work on a repo, run `cleanup_codex_run.py --suggest --cwd <dir>` to list eligible sessions, with matches for the working directory first.
+
+Auto-GC runs after each Codex execution and before each suggestion. It permanently deletes a managed session once it has been idle for **more than 45 minutes**, its input context **exceeds 120K tokens**, it **completes its fifth turn**, or its parent Antigravity conversation directory is deleted. The pool holds up to **20 sessions** and evicts the oldest by last use when full. The wrapper reads the conversation ID from `ANTIGRAVITY_CONVERSATION_ID` or an explicit `--conv-id <ID>`.
 
 ## Quick Install
 
@@ -119,7 +123,7 @@ You can now ask Antigravity to run Codex in plain language.
 
 - “Have Codex fix the duplicate requests during list pagination, run the relevant tests, and show me the Git diff summary.”
 - “Run two read-only Codex reviews in parallel. Have one check input edge cases and the other check test coverage.”
-- “Resume the development session to fix the review findings, then archive it once the changes pass verification.”
+- “Resume the hot session for this repo, fix the review findings, and rerun the affected tests.”
 
 ## Repository Layout
 
@@ -158,7 +162,7 @@ Give Codex the working directory, scope, and acceptance criteria up front so it 
 
 ### Does Auto-GC touch sessions I started in Codex Desktop?
 
-Auto-GC only processes session UUIDs tracked by the plugin. One-off reviews use ephemeral sessions by default. Use `--keep-session` for development work you plan to resume.
+Auto-GC only processes session UUIDs in the plugin's `.state/managed_sessions.json` registry.
 
 ### Why did an Astra request exit with code 2?
 

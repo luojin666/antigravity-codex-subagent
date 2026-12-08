@@ -40,7 +40,7 @@ flowchart LR
     Execute --> Evidence["실행 결과 · Git diff"]
     Evidence --> Verify["Antigravity<br/>명세와 대조해 검증"]
     Verify -. 보완이 필요하면 세션 재개 .-> Dispatch
-    Dispatch -.-> Sessions["세션 레지스트리<br/>유지 · 보관 · 자동 정리"]
+    Dispatch -.-> Sessions["핫 세션 풀<br/>재사용 · 자동 정리"]
 
     classDef agent fill:#F0EBFF,stroke:#7954C5,color:#331E60
     classDef runner fill:#E6F0FF,stroke:#4275BD,color:#1A3E6E
@@ -93,17 +93,21 @@ TIERS = {
 
 [`rules/AGENTS.md`](./rules/AGENTS.md)의 라우팅 표도 수정해 Antigravity가 각 등급을 선택하는 조건을 지정하세요. 명령 예시는 [`skills/codex-orchestration/SKILL.md`](./skills/codex-orchestration/SKILL.md)에서 확인할 수 있습니다.
 
-자동 정리 설정을 조정하려면 [`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py)의 `DEFAULT_MAX_KEPT = 5`(관리 세션 수 상한)와 `DEFAULT_MAX_AGE_DAYS = 14`(사용하지 않은 세션의 최대 보관 일수)를 수정하세요.
+핫 세션 풀의 기본값은 [`skills/codex-orchestration/scripts/cleanup_codex_run.py`](./skills/codex-orchestration/scripts/cleanup_codex_run.py)에서 조정할 수 있습니다.
 
-## 핫·웜·콜드 세션 관리와 자동 정리
+```python
+DEFAULT_HOT_TTL_MIN = 45
+DEFAULT_MAX_CONTEXT_TOKENS = 120_000
+DEFAULT_MAX_TURNS = 5
+```
 
-| 단계 | 사용 시점 | 세션 관리 방식 |
-| --- | --- | --- |
-| **핫** | 개발 중이거나 리뷰 후 보완 중 | 작업당 개발 세션 하나를 `--keep-session`으로 유지합니다. 보완할 때는 `--resume <UUID> --keep-session`으로 컨텍스트를 이어가고 프롬프트 캐시를 재사용합니다. |
-| **웜** | 검증을 마쳤고 조만간 후속 작업이 있을 때 | `cleanup_codex_run.py --archive-session <UUID>`로 보관합니다. 이후 `--resume <UUID>`로 실행하면 자동으로 보관 상태가 해제됩니다. |
-| **콜드** | 몇 주 또는 몇 달 뒤에 작업을 재개할 때 | 인수인계 내용을 프로젝트 문서에 남겨 두고, 다음에는 이 내용과 최신 코드를 읽는 새 세션을 시작합니다. |
+## 핫 세션 풀과 자동 정리
 
-일회성 검색과 리뷰는 기본적으로 임시 세션을 사용합니다. 유지하거나 보관한 세션은 플러그인 전용 레지스트리인 `.state/managed_sessions.json`에서 관리합니다. Codex 실행이 끝날 때마다 자동 정리(Auto-GC)가 실행되어 **관리 세션을 합계 5개까지** 유지하고, **14일 동안 사용하지 않은 세션**을 삭제합니다. 정리 대상은 레지스트리에 등록된 UUID로 한정됩니다.
+같은 Antigravity 대화에서 같은 저장소, 프로젝트 또는 서버를 대상으로 개발, 디버깅, 실험, 코드 조사를 반복할 때는 첫 실행에 `--keep-session --label <target>`을 지정하세요. 후속 작업에서는 `--resume <UUID> --keep-session`으로 컨텍스트를 이어가고 사용 가능한 프롬프트 캐시를 재사용합니다. 독립 코드 리뷰, 병렬 조사, 일회성 이미지 생성, 간단한 검색에는 임시 세션을 사용합니다.
+
+저장소에서 작업을 시작하기 전에 `cleanup_codex_run.py --suggest --cwd <dir>`을 실행하면 재사용할 수 있는 세션을 확인할 수 있습니다. 지정한 작업 디렉터리와 일치하는 세션부터 표시됩니다.
+
+Codex 실행이 끝날 때와 재사용 후보를 표시하기 전에 자동 정리(GC)가 실행됩니다. **유휴 시간이 45분을 넘거나**, **입력 컨텍스트가 120K 토큰을 초과하거나**, **5번째 턴을 완료하거나**, 상위 Antigravity 대화의 디렉터리가 삭제되면 관리 세션을 영구적으로 삭제합니다. 풀에는 **최대 20개**를 유지하며, 상한을 넘으면 마지막 사용 시각이 오래된 세션부터 삭제합니다. 상위 대화 ID는 `ANTIGRAVITY_CONVERSATION_ID`에서 읽거나 `--conv-id <ID>`로 지정합니다.
 
 ## 빠른 설치
 
@@ -119,7 +123,7 @@ Antigravity에 자연어로 작업을 요청할 수 있습니다.
 
 - “목록에서 페이지를 넘길 때 요청이 중복되는 문제를 Codex로 고쳐 줘. 관련 테스트를 돌리고 Git diff 요약도 보여 줘.”
 - “읽기 전용 Codex 리뷰 두 개를 병렬로 실행해 줘. 하나는 입력 경계 조건을, 다른 하나는 테스트 커버리지를 확인해 줘.”
-- “이전 개발 세션을 재개해서 리뷰 지적 사항을 고치고, 검증을 통과하면 세션을 보관해 줘.”
+- “이 저장소의 핫 세션을 재개해서 리뷰 지적 사항을 고치고, 관련 테스트를 다시 실행해 줘.”
 
 ## 저장소 구조
 
@@ -158,7 +162,7 @@ Codex에 작업을 맡기기 전에 작업 디렉터리, 변경 범위, 완료 �
 
 ### Codex Desktop에서 직접 시작한 세션도 자동으로 삭제되나요?
 
-자동 정리는 플러그인 레지스트리에 등록된 세션 UUID만 처리합니다. 일회성 리뷰는 기본적으로 임시 세션을 사용하고, 이어서 작업할 개발 세션은 `--keep-session`으로 유지할 수 있습니다.
+자동 정리는 플러그인 레지스트리 `.state/managed_sessions.json`에 등록된 세션 UUID만 처리합니다.
 
 ### Astra 실행이 종료 코드 2로 끝나는 이유는 무엇인가요?
 
