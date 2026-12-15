@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="#빠른-설치">빠른 설치</a> · <a href="#아키텍처와-워크플로">워크플로</a> · <a href="#모델-라우팅과-astra-승인">모델 라우팅</a> · <a href="#모델-등급과-자동-정리-설정">모델 등급 설정</a>
+  <a href="#빠른-설치">빠른 설치</a> · <a href="#아키텍처와-워크플로">워크플로</a> · <a href="#모델-등급-라우팅">모델 라우팅</a> · <a href="#모델-등급과-자동-정리-설정">모델 등급 설정</a>
 </p>
 
 ## 역할 분담과 병렬 실행
@@ -66,16 +66,18 @@ flowchart LR
 - **병렬 실행**은 서로 다른 관점의 독립 리뷰에 적합합니다. 읽기 전용 검토에는 `--sandbox read-only`를 쓰고, 같은 저장소를 동시에 수정할 때는 `--worktree`로 작업 공간을 분리합니다.
 - **단계별 실행**은 복잡한 변경에 적합합니다. 먼저 구현한 뒤 테스트와 독립 리뷰를 병렬로 진행하고, 보완이 필요하면 기존 개발 세션을 재개합니다.
 
-## 모델 라우팅과 Astra 승인
+## 모델 등급 라우팅
 
-| 등급 | `--tier` | 모델 및 추론 강도 | 적합한 작업 |
-| --- | --- | --- | --- |
-| 상 (기본값) | `sol-max` | `gpt-6.2-sol` · `max` | 여러 파일에 걸친 기능 개발, 복잡한 리팩터링, 심층 리뷰 |
-| 중 | `sol-high` | `gpt-6.2-sol` · `high` | 범위가 명확한 모듈 수정, 테스트, 검증 |
-| 하 | `terra-max` | `gpt-6.1-terra` · `max` | 소규모 수정, 자료 조사, 이미지 작업, 간단한 브라우저 조작 |
-| 승인 필요 | `astra-*` | `gpt-6.2-astra` · `max` / `ultra` | `astra-max`와 `astra-ultra` 모두 `--confirm-astra` 필요 |
+| 등급 | 모델 | 추론 강도 | 지능 점수 | 예상 비용 | 적합한 작업 |
+| --- | --- | --- | --- | --- | --- |
+| `astra-max` | `gpt-6.3-astra` | `max` | 64 | ~$6.13 | 난도가 매우 높거나 중요한 작업 |
+| `astra-high` | `gpt-6.3-astra` | `high` | 61 | ~$1.95 | 복잡한 개발, 고난도 추론, 심층 분석 |
+| `sol-xhigh` | `gpt-6.2-sol` | `xhigh` | 56 | ~$0.65 | 균형 잡힌 **기본 등급** |
+| `sol-medium` | `gpt-6.2-sol` | `medium` | 52 | ~$0.41 | 일상적인 경량 작업 및 검증 |
+| `sol-low` | `gpt-6.2-sol` | `low` | 41 | ~$0.18 | 단순 작업, 일괄 처리, 반복 작업 |
+| `terra-low` | `gpt-6.1-terra` | `low` | 29 | ~$0.07 | 최소한의 추출, 변환 또는 점검 |
 
-현재 턴에서 사용자의 명시적 승인을 받은 뒤 `--confirm-astra`를 전달합니다. 래퍼는 Codex를 시작하기 전에 이 플래그를 확인하며, 빠져 있으면 종료 코드 `2`를 반환합니다.
+Antigravity는 6개 등급 모두를 수동 확인 없이 자동으로 라우팅합니다. 사용 중단 예정인 `--confirm-astra` 플래그는 호환성을 위해 유지되며, 지정해도 동작에 영향이 없습니다. 기존 등급 별칭(`sol-max`, `sol-high`, `terra-max`, `astra-ultra`)도 계속 지원합니다.
 
 ## 모델 등급과 자동 정리 설정
 
@@ -83,11 +85,12 @@ flowchart LR
 
 ```python
 TIERS = {
-    "sol-max": ("gpt-6.2-sol", "max"),
-    "sol-high": ("gpt-6.2-sol", "high"),
-    "terra-max": ("gpt-6.1-terra", "max"),
-    "astra-max": ("gpt-6.2-astra", "max"),
-    "astra-ultra": ("gpt-6.2-astra", "ultra"),
+    "astra-max": ("gpt-6.3-astra", "max"),
+    "astra-high": ("gpt-6.3-astra", "high"),
+    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),
+    "sol-medium": ("gpt-6.2-sol", "medium"),
+    "sol-low": ("gpt-6.2-sol", "low"),
+    "terra-low": ("gpt-6.1-terra", "low"),
 }
 ```
 
@@ -108,6 +111,10 @@ DEFAULT_MAX_TURNS = 5
 저장소에서 작업을 시작하기 전에 `cleanup_codex_run.py --suggest --cwd <dir>`을 실행하면 재사용할 수 있는 세션을 확인할 수 있습니다. 지정한 작업 디렉터리와 일치하는 세션부터 표시됩니다.
 
 Codex 실행이 끝날 때와 재사용 후보를 표시하기 전에 자동 정리(GC)가 실행됩니다. **유휴 시간이 45분을 넘거나**, **입력 컨텍스트가 120K 토큰을 초과하거나**, **5번째 턴을 완료하거나**, 상위 Antigravity 대화의 디렉터리가 삭제되면 관리 세션을 영구적으로 삭제합니다. 풀에는 **최대 20개**를 유지하며, 상한을 넘으면 마지막 사용 시각이 오래된 세션부터 삭제합니다. 상위 대화 ID는 `ANTIGRAVITY_CONVERSATION_ID`에서 읽거나 `--conv-id <ID>`로 지정합니다.
+
+## Codex Live 사이드카 패널
+
+Codex Live([`sidecars/codex_monitor/`](./sidecars/codex_monitor/))는 v2.4.0에서 추가된 Antigravity Aux Pane의 읽기 전용 웹 UI입니다. 실행 중인 `run_codex.py` 프로세스를 자동으로 찾고, 해당 `/tmp/codex-raw-<pid>-*.log` 로그를 1.5초마다 갱신해 실시간으로 표시합니다. Follow 자동 스크롤, 키워드 필터, Copy 버튼, 핫 세션 풀(Hot Pool)의 45분 카운트다운을 제공합니다. 패널 로그가 모델 컨텍스트에 들어가지 않으므로 사용자는 모델 토큰을 추가로 소모하지 않고 실행 상황을 확인할 수 있습니다.
 
 ## 빠른 설치
 
@@ -142,6 +149,8 @@ antigravity-codex-subagent/
 │   └── workflow.png
 ├── rules/
 │   └── AGENTS.md
+├── sidecars/
+│   └── codex_monitor/
 └── skills/
     └── codex-orchestration/
         ├── SKILL.md
@@ -163,7 +172,3 @@ Codex에 작업을 맡기기 전에 작업 디렉터리, 변경 범위, 완료 �
 ### Codex Desktop에서 직접 시작한 세션도 자동으로 삭제되나요?
 
 자동 정리는 플러그인 레지스트리 `.state/managed_sessions.json`에 등록된 세션 UUID만 처리합니다.
-
-### Astra 실행이 종료 코드 2로 끝나는 이유는 무엇인가요?
-
-`astra-max`와 `astra-ultra`는 모두 사용자의 명시적 승인이 필요합니다. 현재 턴에서 승인을 받은 뒤 `--confirm-astra`를 지정해 실행하세요.

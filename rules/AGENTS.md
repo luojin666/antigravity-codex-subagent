@@ -32,18 +32,20 @@ Antigravity 负责理解需求、规划和验收，本机 Codex CLI 负责执行
 - **多路并行修改（建议 2–4 并发，严防写冲突）**：
   - 目录或产物天然不重叠时（如后端 API、前端页面、配图生成），直接同轮并发；
   - 同仓库并发改多模块时加 `--worktree` 隔离，完成后由你合并并用 `cleanup_codex_run.py --worktree-path <path>` 清理临时 worktree。
-- **开发、验证与独立复核**。开发使用 `--keep-session --label <target>`。改动落盘后并行运行临时验证会话（`sol-high`）和独立复核会话（`sol-max` + `read-only`）。有问题时用 `--resume <UUID> --keep-session` 续接仍可复用的开发会话。
+- **开发、验证与独立复核**。开发使用 `--keep-session --label <target>`（默认 `sol-xhigh`）。改动落盘后并行运行临时验证会话（`sol-medium`）和独立复核会话（`sol-xhigh` + `read-only`）。有问题时用 `--resume <UUID> --keep-session` 续接仍可复用的开发会话。
 
-## 4. 模型三档自动路由与 Astra 人工确认红线
+## 4. 模型六档自主路由
 
-`run_codex.py` 强制显式传参，绝不会误回退到 `~/.codex/config.toml` 中的 `gpt-6.2-astra`：
+`run_codex.py` 强制显式传参，绝不会误回退到 `~/.codex/config.toml` 中的默认模型。全部档位均已放开（无需人工确认），请结合下表的**智能指数与单任务参考成本**按实际难度灵活权衡——常规默认 `sol-xhigh`，需要更强推理、高难度设计或攻坚时直接升级 `astra-high` / `astra-max`，简单或批量任务主动降档省成本：
 
-| 档位 | 用户代号 | 必传 `--tier` 参数 | 对应实际模型 | 适用任务场景 |
-| --- | --- | --- | --- | --- |
-| **高档（默认）** | `gpt6.2solmax` | `--tier sol-max` | `gpt-6.2-sol` (`max`) | **默认主力**：跨文件功能开发、复杂重构、疑难 Bug 定位修复、深度独立复核 |
-| **中档** | `gpt6.2solhigh` | `--tier sol-high` | `gpt-6.2-sol` (`high`) | 边界清晰的单模块编写、验证跑测、常规脚本、代码库检索汇总、多步浏览器操作 |
-| **低档** | `gpt6.1terramax` | `--tier terra-max` | `gpt-6.1-terra` (`max`) | 简单微调、文案/样式修改、联网资料调研、生成与编辑图片（`imagegen`）、简单网页点击/截图 |
-| **受控禁区** | `astra` (`gpt-6.2-astra`) | **默认严禁调用** | `gpt-6.2-astra` | **未经用户当轮明确人工确认，严禁使用任何 `astra-*` 档位！**（脚本有 `--confirm-astra` 硬门禁） |
+| 档位 | `--tier` 参数 | 对应模型 | 智能指数 | 参考成本 | 简要定位 |
+| --- | --- | --- | ---: | ---: | --- |
+| 🔴 极限攻坚 | `astra-max` | `gpt-6.3-astra` (`max`) | 64 | $6.13 | 最高智能，极难或关键任务 |
+| 🟠 攻坚 | `astra-high` | `gpt-6.3-astra` (`high`) | 61 | $1.95 | 高难度推理、复杂开发与深度分析 |
+| 🟡 普通（默认） | `sol-xhigh` | `gpt-6.2-sol` (`xhigh`) | 56 | $0.65 | 均衡主力，默认档 |
+| 🟢 日常 | `sol-medium` | `gpt-6.2-sol` (`medium`) | 52 | $0.41 | 常规轻量任务与验证 |
+| 🔵 节约 | `sol-low` | `gpt-6.2-sol` (`low`) | 41 | $0.18 | 简单、批量或机械性任务 |
+| ⚪ 极致节约 | `terra-low` | `gpt-6.1-terra` (`low`) | 29 | $0.07 | 极简提取、转换或巡检 |
 
 ## 5. 破除 GPT「叠甲大师」习气（Prompt 铁律）
 

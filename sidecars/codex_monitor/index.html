@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Codex Live</title>
+  <style>
+    :root {
+      --bg: var(--background, #ffffff);
+      --fg: var(--foreground, #0f172a);
+      --muted-fg: var(--muted-foreground, #64748b);
+      --surface: var(--card, #f8fafc);
+      --surface-hover: var(--accent, #f1f5f9);
+      --line: var(--border, #e2e8f0);
+      --accent-color: var(--primary, #2563eb);
+      --font: var(--font-family, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif);
+      --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+      --green: #10b981;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--fg);
+      font-family: var(--font); font-size: 13px; line-height: 1.45;
+    }
+    .shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 14px; border-bottom: 1px solid var(--line);
+      flex-shrink: 0; gap: 8px;
+    }
+    .title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--muted-fg); flex-shrink: 0;
+    }
+    .dot.live { background: var(--green); box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2); }
+    .dot.starting { background: var(--amber); }
+    h1 { font-size: 14px; font-weight: 600; margin: 0; white-space: nowrap; }
+    .badge {
+      font-size: 11px; padding: 1px 7px; border-radius: 999px;
+      border: 1px solid var(--line); color: var(--muted-fg); white-space: nowrap;
+    }
+    .badge.live { color: var(--green); border-color: rgba(16,185,129,0.4); }
+    .tabs {
+      display: flex; gap: 4px; padding: 6px 14px 0; border-bottom: 1px solid var(--line);
+      flex-shrink: 0;
+    }
+    .tab {
+      background: none; border: none; color: var(--muted-fg); cursor: pointer;
+      padding: 6px 10px; font-size: 12px; font-weight: 500;
+      border-bottom: 2px solid transparent; margin-bottom: -1px;
+    }
+    .tab.active { color: var(--fg); border-bottom-color: var(--accent-color); }
+    .content { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+    .list-pane {
+      overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .list-pane.compact {
+      max-height: 36%; border-bottom: 1px solid var(--line); flex-shrink: 0;
+    }
+    .card {
+      border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px;
+      background: var(--surface); cursor: pointer; transition: border-color .12s;
+    }
+    .card:hover { border-color: var(--accent-color); }
+    .card.selected { border-color: var(--accent-color); box-shadow: 0 0 0 1px var(--accent-color); }
+    .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-title { display: flex; align-items: center; gap: 7px; font-weight: 600; min-width: 0; }
+    .card-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta {
+      margin-top: 4px; font-size: 11px; color: var(--muted-fg);
+      display: flex; flex-wrap: wrap; gap: 8px;
+    }
+    .preview {
+      margin-top: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted-fg);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .log-pane { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+    .log-toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 14px; border-bottom: 1px solid var(--line); flex-shrink: 0;
+    }
+    .log-toolbar input {
+      flex: 1; min-width: 80px; padding: 4px 8px; font-size: 12px;
+      border: 1px solid var(--line); border-radius: 6px;
+      background: var(--bg); color: var(--fg); outline: none;
+    }
+    .btn {
+      font-size: 11px; padding: 4px 8px; border-radius: 6px; cursor: pointer;
+      border: 1px solid var(--line); background: var(--surface); color: var(--fg);
+      white-space: nowrap;
+    }
+    .btn.on { border-color: var(--accent-color); color: var(--accent-color); }
+    pre.log-body {
+      flex: 1; margin: 0; padding: 10px 14px; overflow: auto;
+      font-family: var(--mono); font-size: 11.5px; line-height: 1.5;
+      white-space: pre-wrap; word-break: break-word; background: var(--bg);
+    }
+    .empty {
+      padding: 36px 20px; text-align: center; color: var(--muted-fg); font-size: 12.5px;
+    }
+    .empty strong { display: block; color: var(--fg); margin-bottom: 6px; font-size: 13.5px; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="title-wrap">
+        <span id="hdr-dot" class="dot"></span>
+        <h1>Codex Live</h1>
+        <span id="hdr-badge" class="badge">0 running</span>
+      </div>
+      <span id="hdr-time" style="font-size:11px;color:var(--muted-fg)">Read-only · 0 tokens</span>
+    </header>
+
+    <div class="tabs">
+      <button id="tab-runs" class="tab active" type="button">Tasks (<span id="cnt-runs">0</span>)</button>
+      <button id="tab-pool" class="tab" type="button">Hot Pool (<span id="cnt-pool">0</span>)</button>
+    </div>
+
+    <div id="view-runs" class="content">
+      <div id="task-list" class="list-pane"></div>
+      <div id="log-pane" class="log-pane" style="display:none">
+        <div class="log-toolbar">
+          <span id="log-title" style="font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+          <input id="log-filter" type="text" placeholder="Filter lines..." />
+          <button id="btn-follow" class="btn on" type="button">Follow</button>
+          <button id="btn-copy" class="btn" type="button">Copy</button>
+        </div>
+        <pre id="log-body" class="log-body"></pre>
+      </div>
+    </div>
+
+    <div id="view-pool" class="content" style="display:none">
+      <div id="pool-list" class="list-pane"></div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      tab: 'runs',
+      tasks: [],
+      hotPool: [],
+      selectedFile: '',
+      follow: true,
+      filter: '',
+      rawLog: '',
+      lastMtime: 0,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const fmtKB = (b) => b >= 1024 * 1024 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+
+    function esc(s) {
+      return String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    }
+
+    function setTab(t) {
+      state.tab = t;
+      $('tab-runs').classList.toggle('active', t === 'runs');
+      $('tab-pool').classList.toggle('active', t === 'pool');
+      $('view-runs').style.display = t === 'runs' ? 'flex' : 'none';
+      $('view-pool').style.display = t === 'pool' ? 'flex' : 'none';
+    }
+
+    $('tab-runs').onclick = () => setTab('runs');
+    $('tab-pool').onclick = () => setTab('pool');
+    $('btn-follow').onclick = () => {
+      state.follow = !state.follow;
+      $('btn-follow').classList.toggle('on', state.follow);
+      if (state.follow) {
+        const el = $('log-body');
+        el.scrollTop = el.scrollHeight;
+      }
+    };
+    $('log-filter').oninput = (e) => {
+      state.filter = e.target.value.trim().toLowerCase();
+      renderLog();
+    };
+    $('btn-copy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(state.rawLog || '');
+        $('btn-copy').textContent = 'Copied';
+        setTimeout(() => { $('btn-copy').textContent = 'Copy'; }, 1200);
+      } catch {}
+    };
+    $('log-body').addEventListener('scroll', () => {
+      const el = $('log-body');
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+      if (!atBottom && state.follow) {
+        state.follow = false;
+        $('btn-follow').classList.remove('on');
+      }
+    });
+
+    function renderTasks() {
+      const list = $('task-list');
+      $('cnt-runs').textContent = state.tasks.length;
+      const running = state.tasks.filter((t) => t.status === 'running' || t.status === 'starting').length;
+      $('hdr-dot').className = 'dot' + (running > 0 ? ' live' : '');
+      $('hdr-badge').className = 'badge' + (running > 0 ? ' live' : '');
+      $('hdr-badge').textContent = running > 0 ? `${running} running` : 'Idle';
+
+      if (!state.tasks.length) {
+        list.classList.remove('compact');
+        $('log-pane').style.display = 'none';
+        list.innerHTML = '<div class="empty"><strong>No active Codex runs</strong>When Antigravity dispatches Codex via <code>run_codex.py</code>, live logs will stream here automatically.</div>';
+        return;
+      }
+
+      if (!state.selectedFile || !state.tasks.some((t) => t.file === state.selectedFile)) {
+        const firstWithLog = state.tasks.find((t) => t.file);
+        state.selectedFile = firstWithLog ? firstWithLog.file : '';
+        state.lastMtime = 0;
+      }
+
+      const hasLog = Boolean(state.selectedFile);
+      list.classList.toggle('compact', hasLog);
+      $('log-pane').style.display = hasLog ? 'flex' : 'none';
+
+      list.innerHTML = state.tasks.map((t) => {
+        const sel = t.file && t.file === state.selectedFile ? ' selected' : '';
+        const dotCls = t.status === 'running' ? ' live' : (t.status === 'starting' ? ' starting' : '');
+        const last = (t.lastLines && t.lastLines.length) ? t.lastLines[t.lastLines.length - 1] : '';
+        const parts = [
+          t.tier || t.model || 'codex',
+          t.effort ? `effort=${t.effort}` : '',
+          t.etime ? `elapsed ${t.etime}` : '',
+          t.size ? fmtKB(t.size) : '',
+          t.cwdName ? `cwd:${t.cwdName}` : '',
+        ].filter(Boolean);
+        return `<div class="card${sel}" data-file="${esc(t.file)}">
+          <div class="card-top">
+            <div class="card-title"><span class="dot${dotCls}"></span><span>${esc(t.label)}</span></div>
+            <span class="badge${t.status === 'running' ? ' live' : ''}">${esc(t.status)}</span>
+          </div>
+          <div class="meta">${parts.map((p) => `<span>${esc(p)}</span>`).join('')}</div>
+          ${last ? `<div class="preview">${esc(last)}</div>` : ''}
+        </div>`;
+      }).join('');
+
+      list.querySelectorAll('.card').forEach((card) => {
+        card.onclick = () => {
+          const f = card.getAttribute('data-file');
+          if (!f) return;
+          state.selectedFile = f;
+          state.lastMtime = 0;
+          state.follow = true;
+          $('btn-follow').classList.add('on');
+          renderTasks();
+          pollLog(true);
+        };
+      });
+    }
+
+    function renderHotPool() {
+      const el = $('pool-list');
+      $('cnt-pool').textContent = state.hotPool.length;
+      if (!state.hotPool.length) {
+        el.innerHTML = '<div class="empty"><strong>No hot reusable sessions</strong>Sessions kept within 45m / 120K tokens / 5 turns appear here.</div>';
+        return;
+      }
+      el.innerHTML = state.hotPool.map((s) => {
+        const ctxK = Math.round(s.ctxTokens / 1000);
+        return `<div class="card" style="cursor:default">
+          <div class="card-top">
+            <div class="card-title"><span class="dot${s.hot ? ' live' : ''}"></span><span>${esc(s.label)}</span></div>
+            <span class="badge${s.hot ? ' live' : ''}">${s.hot ? `HOT · ${s.remainMin}m left` : 'expiring'}</span>
+          </div>
+          <div class="meta">
+            <span>turns ${s.turns}/${s.maxTurns}</span>
+            <span>ctx ${ctxK}k/120k</span>
+            <span>age ${s.ageMin}m</span>
+            ${s.cwdName ? `<span>cwd:${esc(s.cwdName)}</span>` : ''}
+          </div>
+          <div class="preview">${esc(s.sessionId)}</div>
+        </div>`;
+      }).join('');
+    }
+
+    function renderLog() {
+      const body = $('log-body');
+      const task = state.tasks.find((t) => t.file === state.selectedFile);
+      $('log-title').textContent = task ? `${task.label} (${task.file})` : state.selectedFile;
+      let text = state.rawLog || '';
+      if (state.filter) {
+        text = text.split('\n').filter((l) => l.toLowerCase().includes(state.filter)).join('\n');
+      }
+      body.textContent = text || '(waiting for Codex output...)';
+      if (state.follow) body.scrollTop = body.scrollHeight;
+    }
+
+    async function pollLog(force = false) {
+      if (!state.selectedFile) return;
+      const task = state.tasks.find((t) => t.file === state.selectedFile);
+      if (!force && task && task.mtimeMs && task.mtimeMs === state.lastMtime) return;
+      try {
+        const r = await fetch(`./api/log?file=${encodeURIComponent(state.selectedFile)}&kb=160`);
+        if (!r.ok) return;
+        const j = await r.json();
+        state.rawLog = j.content || '';
+        state.lastMtime = j.mtimeMs || Date.now();
+        renderLog();
+      } catch {}
+    }
+
+    async function pollStatus() {
+      try {
+        const r = await fetch('./api/status');
+        if (!r.ok) return;
+        const j = await r.json();
+        state.tasks = j.tasks || [];
+        state.hotPool = j.hotPool || [];
+        renderTasks();
+        renderHotPool();
+        if (state.selectedFile) await pollLog(false);
+      } catch {}
+    }
+
+    pollStatus();
+    setInterval(pollStatus, 1500);
+  </script>
+</body>
+</html>

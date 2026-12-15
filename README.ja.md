@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="#クイックインストール">クイックインストール</a> · <a href="#アーキテクチャとワークフロー">ワークフロー</a> · <a href="#モデルの振り分けと-astra-の承認">モデルの振り分け</a> · <a href="#モデル階層と自動-gc-のカスタマイズ">モデル階層のカスタマイズ</a>
+  <a href="#クイックインストール">クイックインストール</a> · <a href="#アーキテクチャとワークフロー">ワークフロー</a> · <a href="#モデル階層の振り分け">モデルの振り分け</a> · <a href="#モデル階層と自動-gc-のカスタマイズ">モデル階層のカスタマイズ</a>
 </p>
 
 ## 役割分担と並列実行
@@ -66,16 +66,18 @@ flowchart LR
 - **並列実行**は、異なる観点からの独立レビューに向いています。調査やレビューには `--sandbox read-only`、同じリポジトリで同時に変更する場合は `--worktree` を使います。
 - **段階的な実行**は、複雑な変更に向いています。実装後にテストと独立レビューを並列で進め、指摘があれば元の開発セッションを再開して修正します。
 
-## モデルの振り分けと Astra の承認
+## モデル階層の振り分け
 
-| レベル | `--tier` | モデルと推論の強度 | 主な用途 |
-| --- | --- | --- | --- |
-| 高（既定） | `sol-max` | `gpt-6.2-sol` · `max` | 複数ファイルにまたがる機能開発、複雑なリファクタリング、詳細なレビュー |
-| 中 | `sol-high` | `gpt-6.2-sol` · `high` | 範囲が明確なモジュールの変更、テスト、検証 |
-| 低 | `terra-max` | `gpt-6.1-terra` · `max` | 小規模な修正、情報収集、画像作成、簡単なブラウザー操作 |
-| 承認が必要 | `astra-*` | `gpt-6.2-astra` · `max` / `ultra` | `astra-max` と `astra-ultra` はどちらも `--confirm-astra` が必須 |
+| 階層 | モデル | 推論強度 | 知能スコア | 概算コスト | 主な用途 |
+| --- | --- | --- | --- | --- | --- |
+| `astra-max` | `gpt-6.3-astra` | `max` | 64 | ~$6.13 | 難度が極めて高いタスクや重要なタスク |
+| `astra-high` | `gpt-6.3-astra` | `high` | 61 | ~$1.95 | 複雑な開発、高度な推論、深い分析 |
+| `sol-xhigh` | `gpt-6.2-sol` | `xhigh` | 56 | ~$0.65 | バランス重視の**既定**階層 |
+| `sol-medium` | `gpt-6.2-sol` | `medium` | 52 | ~$0.41 | 日常的な軽作業や検証 |
+| `sol-low` | `gpt-6.2-sol` | `low` | 41 | ~$0.18 | 単純作業、一括処理、定型作業 |
+| `terra-low` | `gpt-6.1-terra` | `low` | 29 | ~$0.07 | 最小限の抽出、変換、確認 |
 
-そのターンでユーザーから明示的な承認を得てから `--confirm-astra` を指定します。ラッパーは Codex の起動前にフラグを確認し、未指定の場合は終了コード `2` を返します。
+Antigravity は 6 階層すべてを手動確認なしで自動的に振り分けます。`--confirm-astra` は非推奨で、互換性のために残されており、指定しても動作は変わりません。従来の階層エイリアス（`sol-max`、`sol-high`、`terra-max`、`astra-ultra`）も引き続き利用できます。
 
 ## モデル階層と自動 GC のカスタマイズ
 
@@ -83,11 +85,12 @@ flowchart LR
 
 ```python
 TIERS = {
-    "sol-max": ("gpt-6.2-sol", "max"),
-    "sol-high": ("gpt-6.2-sol", "high"),
-    "terra-max": ("gpt-6.1-terra", "max"),
-    "astra-max": ("gpt-6.2-astra", "max"),
-    "astra-ultra": ("gpt-6.2-astra", "ultra"),
+    "astra-max": ("gpt-6.3-astra", "max"),
+    "astra-high": ("gpt-6.3-astra", "high"),
+    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),
+    "sol-medium": ("gpt-6.2-sol", "medium"),
+    "sol-low": ("gpt-6.2-sol", "low"),
+    "terra-low": ("gpt-6.1-terra", "low"),
 }
 ```
 
@@ -108,6 +111,10 @@ DEFAULT_MAX_TURNS = 5
 リポジトリで作業を始める前に `cleanup_codex_run.py --suggest --cwd <dir>` を実行すると、再利用できるセッションが表示されます。指定した作業ディレクトリに一致するものが先に表示されます。
 
 自動 GC は Codex の実行後と候補の表示前に動きます。**45 分を超えて未使用**、**入力コンテキストが 120K トークンを超過**、**5 ターン目を完了**、または親の Antigravity 会話のディレクトリが削除された場合、管理対象セッションは完全に削除されます。プールの上限は **20 件**で、超過分は最終使用時刻が古い順に削除されます。親の会話 ID は `ANTIGRAVITY_CONVERSATION_ID` から読み取るか、`--conv-id <ID>` で指定します。
+
+## Codex Live サイドカーパネル
+
+Codex Live（[`sidecars/codex_monitor/`](./sidecars/codex_monitor/)）は、v2.4.0 で追加された Antigravity Aux Pane の読み取り専用 Web UI です。実行中の `run_codex.py` プロセスを自動検出し、対応する `/tmp/codex-raw-<pid>-*.log` を 1.5 秒間隔で更新してリアルタイムに表示します。Follow による自動スクロール、キーワードフィルター、Copy ボタン、ホットセッションプール（Hot Pool）の 45 分カウントダウンを備えています。ログはモデルのコンテキストに追加されないため、利用者は追加のモデルトークンを消費せずに実行状況を確認できます。
 
 ## クイックインストール
 
@@ -142,6 +149,8 @@ antigravity-codex-subagent/
 │   └── workflow.png
 ├── rules/
 │   └── AGENTS.md
+├── sidecars/
+│   └── codex_monitor/
 └── skills/
     └── codex-orchestration/
         ├── SKILL.md
@@ -163,7 +172,3 @@ Codex に作業を渡す前に、作業ディレクトリ、変更範囲、完�
 ### Codex Desktop で自分が開始したセッションも自動 GC の対象ですか？
 
 自動 GC の対象は、プラグインの台帳 `.state/managed_sessions.json` に登録されたセッション UUID だけです。
-
-### Astra の実行が終了コード 2 で止まるのはなぜですか？
-
-`astra-max` と `astra-ultra` にはユーザーの明示的な承認が必要です。そのターンで承認を得てから `--confirm-astra` を指定して実行します。

@@ -4,7 +4,7 @@ description: >-
   Quiet auto-cleaning wrapper (`run_codex.py`), target-based hot session reuse
   with bounded auto-GC (`--keep-session`, `--resume`, `--suggest`),
   adaptive multi-Codex orchestration patterns, and anti-hedging prompt
-  templates for the local Codex CLI (`gpt-6.2-sol` / `gpt-6.1-terra`).
+  templates for the local Codex CLI (`gpt-6.3-astra` / `gpt-6.2-sol` / `gpt-6.1-terra`).
 ---
 
 # Codex 调度手册（v2.3.0）
@@ -22,7 +22,7 @@ description: >-
 - 使用 `run_command` 并设 `BypassSandbox: true`、`WaitMsBeforeAsync: 5000`（多路并发用 `500`）、`NotificationTimeoutSeconds: 300`。
 - **禁止拼接 Shell 语法**（不用 `&&`、`;`、`|`、`$VAR`、`$(...)`），保证命令前缀可被「始终允许」匹配。
 - **长 Prompt 写文件传参**：先在沙盒内用 `write_file` 写 `/tmp/codex-prompt-<slug>.txt`，再传 `--prompt-file /tmp/codex-prompt-<slug>.txt`（执行成功后脚本自动删掉该临时文件）。
-- 常规路由使用 `sol-max`（默认）、`sol-high` 或 `terra-max`。`astra-*` 必须先取得用户当轮明确批准，再传 `--confirm-astra`。
+- 全部六档均已放开（无需人工确认），结合智能指数与参考成本按任务难度灵活选档：常规默认 `sol-xhigh`（56 / $0.65），高难度推理或攻坚直接上 `astra-high`（61 / $1.95）或 `astra-max`（64 / $6.13），轻量或简单任务向下选 `sol-medium`（52 / $0.41）、`sol-low`（41 / $0.18）、`terra-low`（29 / $0.07）。
 
 ## 2. 按目标复用热会话
 
@@ -39,23 +39,23 @@ python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scrip
 独立代码复核、并行调研、一次性生图和快速查询使用临时会话，省略 `--keep-session`。
 
 ```bash
-python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-max --sandbox read-only --cwd /path/to/repo --prompt-file /tmp/codex-prompt-review.txt
+python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-xhigh --sandbox read-only --cwd /path/to/repo --prompt-file /tmp/codex-prompt-review.txt
 ```
 
-联网调研可用 `--tier terra-max --sandbox read-only --search --no-git-diff`。
+联网调研可用 `--tier sol-medium --sandbox read-only --search --no-git-diff`（轻量信息提取可用 `--tier terra-low`）。
 
 ### 首轮执行与续接
 
 在同一个 Antigravity 对话内，针对同一仓库、项目或服务器迭代编码、调试、做实验或反复检查代码时，首轮用 `--keep-session --label <target>`，后续用 `--resume <UUID> --keep-session` 续接同一目标的热会话。
 
 ```bash
-python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-max --sandbox workspace-write --keep-session --label target-slug --cwd /path/to/repo --prompt-file /tmp/codex-prompt-impl.txt
+python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-xhigh --sandbox workspace-write --keep-session --label target-slug --cwd /path/to/repo --prompt-file /tmp/codex-prompt-impl.txt
 ```
 
 从输出摘要中记录目标及其 `session_id`，用实际 UUID 替换 `SESSION_UUID`。
 
 ```bash
-python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-max --sandbox workspace-write --resume SESSION_UUID --keep-session --cwd /path/to/repo --prompt-file /tmp/codex-prompt-fix.txt
+python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-xhigh --sandbox workspace-write --resume SESSION_UUID --keep-session --cwd /path/to/repo --prompt-file /tmp/codex-prompt-fix.txt
 ```
 
 ### 自动回收
@@ -66,13 +66,13 @@ python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scrip
 
 ## 3. 生图、浏览器与 Worktree 模板
 
-- **生成/编辑图片（低档 `terra-max`，内置 `image_gen`）**：
+- **生成/编辑图片（日常/节约档，内置 `image_gen`）**：
   ```bash
-  python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier terra-max --sandbox workspace-write --skip-git-repo-check --no-git-diff --cwd /path/to/target_dir --prompt "Use your built-in image_gen tool to generate <画面、尺寸、透明背景要求>, save/copy the final image to </path/to/target_dir/filename.png>, and report only the saved absolute file path."
+  python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-low --sandbox workspace-write --skip-git-repo-check --no-git-diff --cwd /path/to/target_dir --prompt "Use your built-in image_gen tool to generate <画面、尺寸、透明背景要求>, save/copy the final image to </path/to/target_dir/filename.png>, and report only the saved absolute file path."
   ```
-- **操作浏览器 / 桌面交互（中档 `sol-high` 或低档 `terra-max`）**：
+- **操作浏览器 / 桌面交互（日常档 `sol-medium` 或普通档 `sol-xhigh`）**：
   ```bash
-  python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-high --sandbox danger-full-access --skip-git-repo-check --no-git-diff --cwd /path/to/workspace --prompt-file /tmp/codex-prompt-browser.txt
+  python3 ~/.gemini/config/plugins/codex-subagent/skills/codex-orchestration/scripts/run_codex.py --tier sol-medium --sandbox danger-full-access --skip-git-repo-check --no-git-diff --cwd /path/to/workspace --prompt-file /tmp/codex-prompt-browser.txt
   ```
 - **同仓库并发写（`--worktree`）合并后清理**：
   ```bash

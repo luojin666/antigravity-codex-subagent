@@ -1,0 +1,6 @@
+{
+  "name": "codex_monitor",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Read-only live log and hot-session monitor sidecar for codex-subagent"
+}

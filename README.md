@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="#quick-install">Quick Install</a> · <a href="#architecture-and-workflow">Architecture</a> · <a href="#model-routing-and-astra-approval">Model Routing</a> · <a href="#customize-model-tiers--gc-settings">Customize Model Tiers</a>
+  <a href="#quick-install">Quick Install</a> · <a href="#architecture-and-workflow">Architecture</a> · <a href="#model-tier-routing">Model Routing</a> · <a href="#customize-model-tiers--gc-settings">Customize Model Tiers</a>
 </p>
 
 ## Role Separation and Parallel Execution
@@ -66,16 +66,18 @@ If a run fails, the wrapper keeps the full log and returns its last 40 lines for
 - **Parallel runs** for independent reviews. Use `--sandbox read-only` for inspection and `--worktree` to isolate concurrent edits in the same repository.
 - **Staged runs** for complex changes. Implement first, then run tests and an independent review in parallel. Resume the original development session for fixes.
 
-## Model Routing and Astra Approval
+## Model Tier Routing
 
-| Level | `--tier` | Model and reasoning effort | Best for |
-| --- | --- | --- | --- |
-| High (default) | `sol-max` | `gpt-6.2-sol` · `max` | Cross-file features, complex refactors, and in-depth reviews |
-| Medium | `sol-high` | `gpt-6.2-sol` · `high` | Scoped module changes, testing, and verification |
-| Low | `terra-max` | `gpt-6.1-terra` · `max` | Small edits, research, images, and simple browser tasks |
-| Approval required | `astra-*` | `gpt-6.2-astra` · `max` / `ultra` | `astra-max` and `astra-ultra` require `--confirm-astra` |
+| Tier | Model | Reasoning effort | Intelligence score | Approx. cost | Best for |
+| --- | --- | --- | --- | --- | --- |
+| `astra-max` | `gpt-6.3-astra` | `max` | 64 | ~$6.13 | Extreme or critical tasks |
+| `astra-high` | `gpt-6.3-astra` | `high` | 61 | ~$1.95 | Complex coding, deep reasoning, and analysis |
+| `sol-xhigh` | `gpt-6.2-sol` | `xhigh` | 56 | ~$0.65 | **Default** for balanced performance |
+| `sol-medium` | `gpt-6.2-sol` | `medium` | 52 | ~$0.41 | Routine lightweight tasks and verification |
+| `sol-low` | `gpt-6.2-sol` | `low` | 41 | ~$0.18 | Simple, batch, or mechanical tasks |
+| `terra-low` | `gpt-6.1-terra` | `low` | 29 | ~$0.07 | Minimal extraction, conversion, or checks |
 
-Pass `--confirm-astra` after the user explicitly approves the request in the current turn. The wrapper checks the flag before starting Codex and exits with code `2` if it is missing.
+Antigravity routes all six tiers automatically without manual confirmation. The deprecated `--confirm-astra` flag is a no-op retained for compatibility. Legacy tier aliases remain supported (`sol-max`, `sol-high`, `terra-max`, `astra-ultra`).
 
 ## Customize Model Tiers & GC Settings
 
@@ -83,11 +85,12 @@ Edit `TIERS` in [`skills/codex-orchestration/scripts/run_codex.py`](./skills/cod
 
 ```python
 TIERS = {
-    "sol-max": ("gpt-6.2-sol", "max"),
-    "sol-high": ("gpt-6.2-sol", "high"),
-    "terra-max": ("gpt-6.1-terra", "max"),
-    "astra-max": ("gpt-6.2-astra", "max"),
-    "astra-ultra": ("gpt-6.2-astra", "ultra"),
+    "astra-max": ("gpt-6.3-astra", "max"),
+    "astra-high": ("gpt-6.3-astra", "high"),
+    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),
+    "sol-medium": ("gpt-6.2-sol", "medium"),
+    "sol-low": ("gpt-6.2-sol", "low"),
+    "terra-low": ("gpt-6.1-terra", "low"),
 }
 ```
 
@@ -108,6 +111,10 @@ For iterative coding, debugging, experiments, or repeated code inspection on the
 Before starting work on a repo, run `cleanup_codex_run.py --suggest --cwd <dir>` to list eligible sessions, with matches for the working directory first.
 
 Auto-GC runs after each Codex execution and before each suggestion. It permanently deletes a managed session once it has been idle for **more than 45 minutes**, its input context **exceeds 120K tokens**, it **completes its fifth turn**, or its parent Antigravity conversation directory is deleted. The pool holds up to **20 sessions** and evicts the oldest by last use when full. The wrapper reads the conversation ID from `ANTIGRAVITY_CONVERSATION_ID` or an explicit `--conv-id <ID>`.
+
+## Codex Live Sidecar Panel
+
+New in v2.4.0, Codex Live ([`sidecars/codex_monitor/`](./sidecars/codex_monitor/)) is a read-only web UI in the Antigravity Aux Pane. It automatically discovers active `run_codex.py` processes and streams their `/tmp/codex-raw-<pid>-*.log` logs with a 1.5-second refresh interval. The panel provides Follow auto-scroll, a keyword filter, a Copy button, and a 45-minute Hot Pool countdown. Operators can monitor runs in real time with zero additional model tokens because the panel keeps logs out of the model context.
 
 ## Quick Install
 
@@ -142,6 +149,8 @@ antigravity-codex-subagent/
 │   └── workflow.png
 ├── rules/
 │   └── AGENTS.md
+├── sidecars/
+│   └── codex_monitor/
 └── skills/
     └── codex-orchestration/
         ├── SKILL.md
@@ -163,7 +172,3 @@ Give Codex the working directory, scope, and acceptance criteria up front so it 
 ### Does Auto-GC touch sessions I started in Codex Desktop?
 
 Auto-GC only processes session UUIDs in the plugin's `.state/managed_sessions.json` registry.
-
-### Why did an Astra request exit with code 2?
-
-Both `astra-max` and `astra-ultra` require explicit user approval. Once the user approves in the current turn, dispatch the request with `--confirm-astra`.

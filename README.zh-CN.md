@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="#快速安装">快速安装</a> · <a href="#架构与工作流">架构与工作流</a> · <a href="#模型路由与-astra-审批">模型路由</a> · <a href="#自定义模型档位与自动回收">自定义模型档位</a>
+  <a href="#快速安装">快速安装</a> · <a href="#架构与工作流">架构与工作流</a> · <a href="#模型档位路由">模型路由</a> · <a href="#自定义模型档位与自动回收">自定义模型档位</a>
 </p>
 
 ## 职责分工与并行执行
@@ -66,16 +66,18 @@ flowchart LR
 - **并行执行**适合从不同角度独立复核。只读任务用 `--sandbox read-only`，同仓库并行修改时用 `--worktree` 隔离。
 - **分阶段执行**适合复杂改动。先实现，再并行跑测试和独立复核，发现问题就续接原开发会话返修。
 
-## 模型路由与 Astra 审批
+## 模型档位路由
 
-| 档位 | `--tier` | 模型与推理强度 | 适合的任务 |
-| --- | --- | --- | --- |
-| 高档（默认） | `sol-max` | `gpt-6.2-sol` · `max` | 跨文件功能开发、复杂重构、深度复核 |
-| 中档 | `sol-high` | `gpt-6.2-sol` · `high` | 边界清晰的单模块修改、测试与验证 |
-| 低档 | `terra-max` | `gpt-6.1-terra` · `max` | 小改动、资料检索、配图和简单网页操作 |
-| 人工确认 | `astra-*` | `gpt-6.2-astra` · `max` / `ultra` | `astra-max` 和 `astra-ultra` 均须传入 `--confirm-astra` |
+| 档位 | 模型 | 推理强度 | 智能评分 | 估算成本 | 适用任务 |
+| --- | --- | --- | --- | --- | --- |
+| `astra-max` | `gpt-6.3-astra` | `max` | 64 | ~$6.13 | 极难或关键任务 |
+| `astra-high` | `gpt-6.3-astra` | `high` | 61 | ~$1.95 | 复杂开发、深度推理与分析 |
+| `sol-xhigh` | `gpt-6.2-sol` | `xhigh` | 56 | ~$0.65 | **默认**均衡档 |
+| `sol-medium` | `gpt-6.2-sol` | `medium` | 52 | ~$0.41 | 常规轻量任务与验证 |
+| `sol-low` | `gpt-6.2-sol` | `low` | 41 | ~$0.18 | 简单、批量或机械性任务 |
+| `terra-low` | `gpt-6.1-terra` | `low` | 29 | ~$0.07 | 极简提取、转换或检查 |
 
-用户当轮明确批准后才传 `--confirm-astra`。脚本在启动 Codex 前校验该参数，遇到未确认的 Astra 请求会以退出码 `2` 终止。
+六个档位均由 Antigravity 自动路由，无需人工确认。`--confirm-astra` 已弃用，仅为兼容保留，传入后不产生任何效果。旧档位别名（`sol-max`、`sol-high`、`terra-max`、`astra-ultra`）仍受支持。
 
 ## 自定义模型档位与自动回收
 
@@ -83,11 +85,12 @@ flowchart LR
 
 ```python
 TIERS = {
-    "sol-max": ("gpt-6.2-sol", "max"),
-    "sol-high": ("gpt-6.2-sol", "high"),
-    "terra-max": ("gpt-6.1-terra", "max"),
-    "astra-max": ("gpt-6.2-astra", "max"),
-    "astra-ultra": ("gpt-6.2-astra", "ultra"),
+    "astra-max": ("gpt-6.3-astra", "max"),
+    "astra-high": ("gpt-6.3-astra", "high"),
+    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),
+    "sol-medium": ("gpt-6.2-sol", "medium"),
+    "sol-low": ("gpt-6.2-sol", "low"),
+    "terra-low": ("gpt-6.1-terra", "low"),
 }
 ```
 
@@ -108,6 +111,10 @@ DEFAULT_MAX_TURNS = 5
 开始处理仓库前，用 `cleanup_codex_run.py --suggest --cwd <dir>` 查询符合条件的会话。与指定工作目录匹配的会话排在前面。
 
 每次 Codex 执行后及查询建议前都会运行 GC。托管会话在**空闲超过 45 分钟**、**输入上下文超过 120K token**、**完成第 5 轮**或父 Antigravity 对话目录被删除时会被永久删除。池内最多保留 **20 个会话**，超额时优先回收最久未使用的会话。父对话 ID 取自 `ANTIGRAVITY_CONVERSATION_ID`，也可通过 `--conv-id <ID>` 指定。
+
+## Codex Live 侧车面板
+
+Codex Live（[`sidecars/codex_monitor/`](./sidecars/codex_monitor/)）是 v2.4.0 新增的只读网页面板，位于 Antigravity Aux Pane 中。它自动发现正在运行的 `run_codex.py` 进程，每 1.5 秒刷新一次，实时显示对应的 `/tmp/codex-raw-<pid>-*.log` 日志。面板提供 Follow 自动滚动、关键词筛选和 Copy 复制按钮，并显示 45 分钟的热会话池（Hot Pool）倒计时。用户可以实时查看运行情况，面板日志不进入模型上下文，额外消耗的模型 token 为 0。
 
 ## 快速安装
 
@@ -142,6 +149,8 @@ antigravity-codex-subagent/
 │   └── workflow.png
 ├── rules/
 │   └── AGENTS.md
+├── sidecars/
+│   └── codex_monitor/
 └── skills/
     └── codex-orchestration/
         ├── SKILL.md
@@ -163,7 +172,3 @@ Antigravity 收到执行摘要、最终回复和 Git 改动信息。完整过程
 ### 自动回收会影响我在 Codex Desktop 手动开的会话吗？
 
 Auto-GC 只处理插件台账 `.state/managed_sessions.json` 中的会话 UUID。
-
-### 为什么 Astra 请求返回退出码 2？
-
-`astra-max` 和 `astra-ultra` 需要用户明确批准。本轮取得批准后，派发时加上 `--confirm-astra`。

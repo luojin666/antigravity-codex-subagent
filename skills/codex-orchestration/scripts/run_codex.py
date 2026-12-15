@@ -3,7 +3,7 @@
 
 Features:
 1. Redirects verbose Codex logs to /tmp; returns concise structured summary + real git evidence.
-2. Enforces explicit model tiers (sol-max, sol-high, terra-max; astra-* gated by --confirm-astra).
+2. Enforces explicit 6-tier model routing (astra-max, astra-high, sol-xhigh default, sol-medium, sol-low, terra-low).
 3. Supports hot-cache context reuse (--keep-session / --resume <UUID>) with bounded auto-GC.
 4. Cleans up ephemeral session artifacts and temporary files immediately after each run.
 """
@@ -23,11 +23,18 @@ if SCRIPT_DIR not in sys.path:
 import cleanup_codex_run  # noqa: E402
 
 TIERS = {
+    # Canonical 6-tier routing table
+    "astra-max": ("gpt-6.3-astra", "max"),      # 🔴 极限攻坚 (智能 64, ~$6.13)
+    "astra-high": ("gpt-6.3-astra", "high"),    # 🟠 攻坚     (智能 61, ~$1.95)
+    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),      # 🟡 普通默认 (智能 56, ~$0.65)
+    "sol-medium": ("gpt-6.2-sol", "medium"),    # 🟢 日常     (智能 52, ~$0.41)
+    "sol-low": ("gpt-6.2-sol", "low"),          # 🔵 节约     (智能 41, ~$0.18)
+    "terra-low": ("gpt-6.1-terra", "low"),      # ⚪ 极致节约 (智能 29, ~$0.07)
+    # Backward-compatible aliases
     "sol-max": ("gpt-6.2-sol", "max"),
     "sol-high": ("gpt-6.2-sol", "high"),
     "terra-max": ("gpt-6.1-terra", "max"),
-    "astra-max": ("gpt-6.2-astra", "max"),
-    "astra-ultra": ("gpt-6.2-astra", "ultra"),
+    "astra-ultra": ("gpt-6.3-astra", "ultra"),
 }
 
 
@@ -111,13 +118,13 @@ def main() -> int:
     parser.add_argument(
         "--tier",
         choices=list(TIERS.keys()),
-        default="sol-max",
-        help="Model tier (default: sol-max). Astra tiers require --confirm-astra.",
+        default="sol-xhigh",
+        help="Model tier (default: sol-xhigh).",
     )
     parser.add_argument(
         "--confirm-astra",
         action="store_true",
-        help="Explicit guardrail required to run astra-* tiers after human approval.",
+        help="Deprecated compatibility flag (Astra tiers are now directly allowed).",
     )
     parser.add_argument(
         "--sandbox",
@@ -181,13 +188,6 @@ def main() -> int:
         help="Skip git diff/status evidence collection.",
     )
     args = parser.parse_args()
-
-    if args.tier.startswith("astra-") and not args.confirm_astra:
-        print(
-            "ERROR: Astra tier is gated. Obtain explicit user approval first, then pass --confirm-astra.",
-            file=sys.stderr,
-        )
-        return 2
 
     if args.prompt_file:
         with open(args.prompt_file, "r", encoding="utf-8") as f:
