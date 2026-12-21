@@ -1,7 +1,7 @@
 {
   "name": "codex-subagent",
   "displayName": "Codex Executor (Astra / Sol / Terra)",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Antigravity dispatches local Codex CLI workers through a quiet wrapper with 6-tier model routing (GPT-6.3 Astra / GPT-6.2 Sol / GPT-6.1 Terra), target-based hot session reuse, automatic ROI eviction, and a read-only Codex Live sidecar monitor.",
   "logo": "assets/logo.svg",
   "author": "luojin666",

@@ -68,16 +68,16 @@ flowchart LR
 
 ## 모델 등급 라우팅
 
-| 등급 | 모델 | 추론 강도 | 지능 점수 | 예상 비용 | 적합한 작업 |
-| --- | --- | --- | --- | --- | --- |
-| `astra-max` | `gpt-6.3-astra` | `max` | 64 | ~$6.13 | 난도가 매우 높거나 중요한 작업 |
-| `astra-high` | `gpt-6.3-astra` | `high` | 61 | ~$1.95 | 복잡한 개발, 고난도 추론, 심층 분석 |
-| `sol-xhigh` | `gpt-6.2-sol` | `xhigh` | 56 | ~$0.65 | 균형 잡힌 **기본 등급** |
-| `sol-medium` | `gpt-6.2-sol` | `medium` | 52 | ~$0.41 | 일상적인 경량 작업 및 검증 |
-| `sol-low` | `gpt-6.2-sol` | `low` | 41 | ~$0.18 | 단순 작업, 일괄 처리, 반복 작업 |
-| `terra-low` | `gpt-6.1-terra` | `low` | 29 | ~$0.07 | 최소한의 추출, 변환 또는 점검 |
+| 등급 | 모델 | 추론 강도 | AA 지능 (v5.1) | 예상 비용 | 평균 소요 시간 | 적합한 작업 |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| `astra-max` | `gpt-6.3-astra` | `max` | 61 | ~$8.06 | 15.7m | 최고 난도 작업 (**사용자 확인 필요**: `--confirm-astra-max`) |
+| `astra-high` | `gpt-6.3-astra` | `high` | 58 | ~$2.39 | 4.9m | 복잡한 개발, 고난도 추론, 심층 분석 |
+| `astra-medium` | `gpt-6.3-astra` | `medium` | 54 | ~$1.20 | 2.8m | 빠른 고성능 코딩 및 설계 |
+| `sol-high` | `gpt-6.2-sol` | `high` | 51 | ~$0.65 | 5.8m | 균형 잡힌 **기본 등급** |
+| `sol-low` | `gpt-6.2-sol` | `low` | 36 | ~$0.22 | 2.1m | 단순 작업, 일괄 처리, 반복 작업 |
+| `terra-low` | `gpt-6.1-terra` | `low` | 25 | ~$0.08 | 1.6m | 최소한의 추출, 변환 또는 점검 |
 
-Antigravity는 6개 등급 모두를 수동 확인 없이 자동으로 라우팅합니다. 사용 중단 예정인 `--confirm-astra` 플래그는 호환성을 위해 유지되며, 지정해도 동작에 영향이 없습니다. 기존 등급 별칭(`sol-max`, `sol-high`, `terra-max`, `astra-ultra`)도 계속 지원합니다.
+`astra-max`를 제외한 5개 등급은 수동 확인 없이 자동으로 라우팅됩니다. `astra-max`는 비용과 소요 시간이 크므로(~$8.06 / 15.7m) `run_codex.py`가 기본적으로 실행을 차단하며, 사용자 확인 후 `--confirm-astra-max`(호환 플래그 `--confirm-astra` 지원)를 전달해야 실행됩니다. 선택 및 기존 별칭(`astra-xhigh`, `astra-ultra`, `sol-max`, `sol-xhigh`, `sol-medium`, `terra-max`)도 계속 지원합니다.
 
 ## 모델 등급과 자동 정리 설정
 
@@ -87,8 +87,8 @@ Antigravity는 6개 등급 모두를 수동 확인 없이 자동으로 라우팅
 TIERS = {
     "astra-max": ("gpt-6.3-astra", "max"),
     "astra-high": ("gpt-6.3-astra", "high"),
-    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),
-    "sol-medium": ("gpt-6.2-sol", "medium"),
+    "astra-medium": ("gpt-6.3-astra", "medium"),
+    "sol-high": ("gpt-6.2-sol", "high"),
     "sol-low": ("gpt-6.2-sol", "low"),
     "terra-low": ("gpt-6.1-terra", "low"),
 }

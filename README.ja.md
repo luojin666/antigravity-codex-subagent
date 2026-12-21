@@ -68,16 +68,16 @@ flowchart LR
 
 ## モデル階層の振り分け
 
-| 階層 | モデル | 推論強度 | 知能スコア | 概算コスト | 主な用途 |
-| --- | --- | --- | --- | --- | --- |
-| `astra-max` | `gpt-6.3-astra` | `max` | 64 | ~$6.13 | 難度が極めて高いタスクや重要なタスク |
-| `astra-high` | `gpt-6.3-astra` | `high` | 61 | ~$1.95 | 複雑な開発、高度な推論、深い分析 |
-| `sol-xhigh` | `gpt-6.2-sol` | `xhigh` | 56 | ~$0.65 | バランス重視の**既定**階層 |
-| `sol-medium` | `gpt-6.2-sol` | `medium` | 52 | ~$0.41 | 日常的な軽作業や検証 |
-| `sol-low` | `gpt-6.2-sol` | `low` | 41 | ~$0.18 | 単純作業、一括処理、定型作業 |
-| `terra-low` | `gpt-6.1-terra` | `low` | 29 | ~$0.07 | 最小限の抽出、変換、確認 |
+| 階層 | モデル | 推論強度 | AA 知能 (v5.1) | 概算コスト | 平均所要時間 | 主な用途 |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| `astra-max` | `gpt-6.3-astra` | `max` | 61 | ~$8.06 | 15.7m | 極難タスク（**ユーザー確認が必要**：`--confirm-astra-max`） |
+| `astra-high` | `gpt-6.3-astra` | `high` | 58 | ~$2.39 | 4.9m | 複雑な開発、高度な推論、深い分析 |
+| `astra-medium` | `gpt-6.3-astra` | `medium` | 54 | ~$1.20 | 2.8m | 高速・高性能なコーディングや設計 |
+| `sol-high` | `gpt-6.2-sol` | `high` | 51 | ~$0.65 | 5.8m | バランス重視の**既定**階層 |
+| `sol-low` | `gpt-6.2-sol` | `low` | 36 | ~$0.22 | 2.1m | 単純作業、一括処理、定型作業 |
+| `terra-low` | `gpt-6.1-terra` | `low` | 25 | ~$0.08 | 1.6m | 最小限の抽出、変換、確認 |
 
-Antigravity は 6 階層すべてを手動確認なしで自動的に振り分けます。`--confirm-astra` は非推奨で、互換性のために残されており、指定しても動作は変わりません。従来の階層エイリアス（`sol-max`、`sol-high`、`terra-max`、`astra-ultra`）も引き続き利用できます。
+`astra-max` を除く 5 階層は手動確認なしで自動振り分けされます。`astra-max` はコストと所要時間が大きいため（~$8.06 / 15.7m）、`run_codex.py` は既定で実行をブロックし、ユーザー確認のうえ `--confirm-astra-max`（互換フラグ `--confirm-astra` も可）を指定した場合のみ許可します。オプションおよび旧エイリアス（`astra-xhigh`、`astra-ultra`、`sol-max`、`sol-xhigh`、`sol-medium`、`terra-max`）も引き続き利用できます。
 
 ## モデル階層と自動 GC のカスタマイズ
 
@@ -87,8 +87,8 @@ Antigravity は 6 階層すべてを手動確認なしで自動的に振り分�
 TIERS = {
     "astra-max": ("gpt-6.3-astra", "max"),
     "astra-high": ("gpt-6.3-astra", "high"),
-    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),
-    "sol-medium": ("gpt-6.2-sol", "medium"),
+    "astra-medium": ("gpt-6.3-astra", "medium"),
+    "sol-high": ("gpt-6.2-sol", "high"),
     "sol-low": ("gpt-6.2-sol", "low"),
     "terra-low": ("gpt-6.1-terra", "low"),
 }

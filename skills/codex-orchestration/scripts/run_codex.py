@@ -3,7 +3,7 @@
 
 Features:
 1. Redirects verbose Codex logs to /tmp; returns concise structured summary + real git evidence.
-2. Enforces explicit 6-tier model routing (astra-max, astra-high, sol-xhigh default, sol-medium, sol-low, terra-low).
+2. Enforces explicit 6-tier model routing (astra-max [confirm-gated], astra-high, astra-medium, sol-high default, sol-low, terra-low).
 3. Supports hot-cache context reuse (--keep-session / --resume <UUID>) with bounded auto-GC.
 4. Cleans up ephemeral session artifacts and temporary files immediately after each run.
 """
@@ -23,19 +23,23 @@ if SCRIPT_DIR not in sys.path:
 import cleanup_codex_run  # noqa: E402
 
 TIERS = {
-    # Canonical 6-tier routing table
-    "astra-max": ("gpt-6.3-astra", "max"),      # 🔴 极限攻坚 (智能 64, ~$6.13)
-    "astra-high": ("gpt-6.3-astra", "high"),    # 🟠 攻坚     (智能 61, ~$1.95)
-    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),      # 🟡 普通默认 (智能 56, ~$0.65)
-    "sol-medium": ("gpt-6.2-sol", "medium"),    # 🟢 日常     (智能 52, ~$0.41)
-    "sol-low": ("gpt-6.2-sol", "low"),          # 🔵 节约     (智能 41, ~$0.18)
-    "terra-low": ("gpt-6.1-terra", "low"),      # ⚪ 极致节约 (智能 29, ~$0.07)
-    # Backward-compatible aliases
-    "sol-max": ("gpt-6.2-sol", "max"),
-    "sol-high": ("gpt-6.2-sol", "high"),
-    "terra-max": ("gpt-6.1-terra", "max"),
+    # Canonical 6-tier routing table (AA Intelligence Index v5.1)
+    "astra-max": ("gpt-6.3-astra", "max"),       # 🔴 极限攻坚 (智能 61, TB 66.2%, ~$8.06, 15.7m, 需确认)
+    "astra-high": ("gpt-6.3-astra", "high"),     # 🟠 攻坚     (智能 58, TB 64.1%, ~$2.39, 4.9m)
+    "astra-medium": ("gpt-6.3-astra", "medium"), # 🟣 进阶快枪 (智能 54, TB 60.6%, ~$1.20, 2.8m)
+    "sol-high": ("gpt-6.2-sol", "high"),         # 🟡 普通默认 (智能 51, TB 58.1%, ~$0.65, 5.8m)
+    "sol-low": ("gpt-6.2-sol", "low"),           # 🔵 节约     (智能 36, TB 37.9%, ~$0.22, 2.1m)
+    "terra-low": ("gpt-6.1-terra", "low"),       # ⚪ 极致节约 (智能 25, TB 15.2%, ~$0.08, 1.6m)
+    # Optional & backward-compatible aliases
+    "astra-xhigh": ("gpt-6.3-astra", "xhigh"),
     "astra-ultra": ("gpt-6.3-astra", "ultra"),
+    "sol-max": ("gpt-6.2-sol", "max"),
+    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),
+    "sol-medium": ("gpt-6.2-sol", "medium"),
+    "terra-max": ("gpt-6.1-terra", "max"),
 }
+
+CONFIRM_REQUIRED_TIERS = {"astra-max", "astra-ultra"}
 
 
 def parse_raw_log(log_text: str) -> dict:
@@ -118,13 +122,15 @@ def main() -> int:
     parser.add_argument(
         "--tier",
         choices=list(TIERS.keys()),
-        default="sol-xhigh",
-        help="Model tier (default: sol-xhigh).",
+        default="sol-high",
+        help="Model tier (default: sol-high).",
     )
     parser.add_argument(
+        "--confirm-astra-max",
         "--confirm-astra",
+        dest="confirm_astra_max",
         action="store_true",
-        help="Deprecated compatibility flag (Astra tiers are now directly allowed).",
+        help="Required confirmation flag before running expensive astra-max / astra-ultra tiers.",
     )
     parser.add_argument(
         "--sandbox",
@@ -188,6 +194,12 @@ def main() -> int:
         help="Skip git diff/status evidence collection.",
     )
     args = parser.parse_args()
+
+    if args.tier in CONFIRM_REQUIRED_TIERS and not args.confirm_astra_max:
+        parser.error(
+            f"tier '{args.tier}' (~$8.06/task) requires explicit user confirmation; "
+            "ask the user first and pass --confirm-astra-max."
+        )
 
     if args.prompt_file:
         with open(args.prompt_file, "r", encoding="utf-8") as f:

@@ -68,16 +68,16 @@ flowchart LR
 
 ## 模型档位路由
 
-| 档位 | 模型 | 推理强度 | 智能评分 | 估算成本 | 适用任务 |
-| --- | --- | --- | --- | --- | --- |
-| `astra-max` | `gpt-6.3-astra` | `max` | 64 | ~$6.13 | 极难或关键任务 |
-| `astra-high` | `gpt-6.3-astra` | `high` | 61 | ~$1.95 | 复杂开发、深度推理与分析 |
-| `sol-xhigh` | `gpt-6.2-sol` | `xhigh` | 56 | ~$0.65 | **默认**均衡档 |
-| `sol-medium` | `gpt-6.2-sol` | `medium` | 52 | ~$0.41 | 常规轻量任务与验证 |
-| `sol-low` | `gpt-6.2-sol` | `low` | 41 | ~$0.18 | 简单、批量或机械性任务 |
-| `terra-low` | `gpt-6.1-terra` | `low` | 29 | ~$0.07 | 极简提取、转换或检查 |
+| 档位 | 模型 | 推理强度 | AA 智力 (v5.1) | 估算成本 | 平均耗时 | 说明 |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| `astra-max` | `gpt-6.3-astra` | `max` | 61 | ~$8.06 | 15.7m | 极限攻坚（**需先请求用户确认**，加 `--confirm-astra-max`） |
+| `astra-high` | `gpt-6.3-astra` | `high` | 58 | ~$2.39 | 4.9m | 复杂开发、深度推理与分析 |
+| `astra-medium` | `gpt-6.3-astra` | `medium` | 54 | ~$1.20 | 2.8m | 快速高能，代码强且耗时短 |
+| `sol-high` | `gpt-6.2-sol` | `high` | 51 | ~$0.65 | 5.8m | **默认**均衡主力 |
+| `sol-low` | `gpt-6.2-sol` | `low` | 36 | ~$0.22 | 2.1m | 简单、批量或机械性任务 |
+| `terra-low` | `gpt-6.1-terra` | `low` | 25 | ~$0.08 | 1.6m | 极简提取、转换或检查 |
 
-六个档位均由 Antigravity 自动路由，无需人工确认。`--confirm-astra` 已弃用，仅为兼容保留，传入后不产生任何效果。旧档位别名（`sol-max`、`sol-high`、`terra-max`、`astra-ultra`）仍受支持。
+除 `astra-max` 外其余五个档位均由 Antigravity 自动路由，无需人工确认。由于 `astra-max` 单任务成本高且耗时长（~$8.06 / 15.7m），`run_codex.py` 默认拦截该档位，需先获得用户确认并传入 `--confirm-astra-max`（兼容旧参数 `--confirm-astra`）后才可执行。可选与旧档位别名（`astra-xhigh`、`astra-ultra`、`sol-max`、`sol-xhigh`、`sol-medium`、`terra-max`）仍受支持。
 
 ## 自定义模型档位与自动回收
 
@@ -87,8 +87,8 @@ flowchart LR
 TIERS = {
     "astra-max": ("gpt-6.3-astra", "max"),
     "astra-high": ("gpt-6.3-astra", "high"),
-    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),
-    "sol-medium": ("gpt-6.2-sol", "medium"),
+    "astra-medium": ("gpt-6.3-astra", "medium"),
+    "sol-high": ("gpt-6.2-sol", "high"),
     "sol-low": ("gpt-6.2-sol", "low"),
     "terra-low": ("gpt-6.1-terra", "low"),
 }

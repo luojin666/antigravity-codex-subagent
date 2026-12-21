@@ -68,16 +68,16 @@ If a run fails, the wrapper keeps the full log and returns its last 40 lines for
 
 ## Model Tier Routing
 
-| Tier | Model | Reasoning effort | Intelligence score | Approx. cost | Best for |
-| --- | --- | --- | --- | --- | --- |
-| `astra-max` | `gpt-6.3-astra` | `max` | 64 | ~$6.13 | Extreme or critical tasks |
-| `astra-high` | `gpt-6.3-astra` | `high` | 61 | ~$1.95 | Complex coding, deep reasoning, and analysis |
-| `sol-xhigh` | `gpt-6.2-sol` | `xhigh` | 56 | ~$0.65 | **Default** for balanced performance |
-| `sol-medium` | `gpt-6.2-sol` | `medium` | 52 | ~$0.41 | Routine lightweight tasks and verification |
-| `sol-low` | `gpt-6.2-sol` | `low` | 41 | ~$0.18 | Simple, batch, or mechanical tasks |
-| `terra-low` | `gpt-6.1-terra` | `low` | 29 | ~$0.07 | Minimal extraction, conversion, or checks |
+| Tier | Model | Reasoning effort | AA Index (v5.1) | Approx. cost | Avg. time | Best for |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| `astra-max` | `gpt-6.3-astra` | `max` | 61 | ~$8.06 | 15.7m | Extreme tasks (**requires user confirmation** via `--confirm-astra-max`) |
+| `astra-high` | `gpt-6.3-astra` | `high` | 58 | ~$2.39 | 4.9m | Complex coding, deep reasoning, and analysis |
+| `astra-medium` | `gpt-6.3-astra` | `medium` | 54 | ~$1.20 | 2.8m | Fast high-capability coding and architecture work |
+| `sol-high` | `gpt-6.2-sol` | `high` | 51 | ~$0.65 | 5.8m | **Default** balanced workhorse |
+| `sol-low` | `gpt-6.2-sol` | `low` | 36 | ~$0.22 | 2.1m | Simple, batch, or mechanical tasks |
+| `terra-low` | `gpt-6.1-terra` | `low` | 25 | ~$0.08 | 1.6m | Minimal extraction, conversion, or checks |
 
-Antigravity routes all six tiers automatically without manual confirmation. The deprecated `--confirm-astra` flag is a no-op retained for compatibility. Legacy tier aliases remain supported (`sol-max`, `sol-high`, `terra-max`, `astra-ultra`).
+Antigravity routes the five standard tiers (`astra-high` down to `terra-low`) automatically without manual confirmation. Because `astra-max` is expensive and slow (~$8.06 / 15.7m per task), `run_codex.py` blocks it until the user confirms and `--confirm-astra-max` (or legacy `--confirm-astra`) is passed. Optional and legacy aliases remain supported (`astra-xhigh`, `astra-ultra`, `sol-max`, `sol-xhigh`, `sol-medium`, `terra-max`).
 
 ## Customize Model Tiers & GC Settings
 
@@ -87,8 +87,8 @@ Edit `TIERS` in [`skills/codex-orchestration/scripts/run_codex.py`](./skills/cod
 TIERS = {
     "astra-max": ("gpt-6.3-astra", "max"),
     "astra-high": ("gpt-6.3-astra", "high"),
-    "sol-xhigh": ("gpt-6.2-sol", "xhigh"),
-    "sol-medium": ("gpt-6.2-sol", "medium"),
+    "astra-medium": ("gpt-6.3-astra", "medium"),
+    "sol-high": ("gpt-6.2-sol", "high"),
     "sol-low": ("gpt-6.2-sol", "low"),
     "terra-low": ("gpt-6.1-terra", "low"),
 }
